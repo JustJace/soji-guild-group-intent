@@ -2,7 +2,8 @@
 ## Title: Guild Group Intent
 ## Notes: Signal which dungeons your characters want to run and as what role. When 3+ guildies can fill a group, one of them announces it in guild chat.
 ## Author: Guild
-## Version: 1.4.0
+## Version: @project-version@
+## X-Curse-Project-ID: 1870241
 ## SavedVariables: GGIDB
 ## IconTexture: Interface\Icons\INV_Misc_Note_01
 

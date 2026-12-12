@@ -1,0 +1,4 @@
+package-as: GuildGroupIntent
+
+move-folders:
+  GuildGroupIntent/GuildGroupIntent: GuildGroupIntent

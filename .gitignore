@@ -3,4 +3,6 @@
 !/.gitignore
 !/README.md
 !/LICENSE
+!/.pkgmeta
+!/.github/
 !/GuildGroupIntent/
