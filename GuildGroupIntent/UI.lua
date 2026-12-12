@@ -1,0 +1,332 @@
+-- The window shell: header, footer, refresh. The BODY is drawn by Grid.lua; all visuals come from
+-- Theme.lua. This file is behaviour and plumbing. Errors while drawing are caught, printed once
+-- and saved to GGIDB.errors, instead of silently breaking the window.
+local _, ns = ...
+local Data, S = ns.Data, ns.Skin
+local UI = {}
+ns.UI = UI
+
+local T = ns.Theme
+local frame, ctx
+local lastErr
+
+---------------------------------------------------------------- helpers
+local function classColor(classFile)
+  local c = classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
+  if c then return c.r, c.g, c.b end
+  return 0.92, 0.94, 0.96
+end
+
+local function className(classFile)
+  local n = classFile and LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[classFile]
+  return n or ""
+end
+
+---------------------------------------------------------------- tooltips
+local function showDungeonTooltip(owner, d)
+  if not d then return end
+  local c = T.c
+  GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+  GameTooltip:AddLine(d.name .. (d.min and ("  (" .. d.min .. "-" .. d.max .. ")") or ""), 1, 1, 1)
+  local sigs = {}
+  for _, s in pairs(ns.signals) do
+    if s.dungeons[d.key] then sigs[#sigs + 1] = s end
+  end
+  table.sort(sigs, function(a, b) return a.char < b.char end)
+  for _, s in ipairs(sigs) do
+    local roles = {}
+    for _, r in ipairs(Data.ROLES) do
+      if s.roles[r.key] then roles[#roles + 1] = r.name end
+    end
+    local r, g, b = classColor(s.class)
+    local lvl = (s.level and s.level > 0) and ("  " .. s.level) or ""
+    GameTooltip:AddDoubleLine(ns.ShortName(s.char) .. lvl .. (s.mine and " (you)" or ""),
+      table.concat(roles, " / "), r, g, b, c.dim[1], c.dim[2], c.dim[3])
+  end
+  if #sigs == 0 then GameTooltip:AddLine("Nobody yet.", c.dim[1], c.dim[2], c.dim[3]) end
+  local res = ns.ready[d.key]
+  if res and #res.missing > 0 then
+    GameTooltip:AddLine("Still need: " .. table.concat(res.missing, ", "), c.ready[1], c.ready[2], c.ready[3])
+  end
+  GameTooltip:Show()
+end
+
+local function showRoleTooltip(owner, role, can, fixed)
+  GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+  GameTooltip:AddLine(role.name, role.color[1], role.color[2], role.color[3])
+  if can == false then
+    GameTooltip:AddLine("This class can't fill that role.", T.c.dim[1], T.c.dim[2], T.c.dim[3], true)
+  elseif fixed then
+    GameTooltip:AddLine("Fixed: this class only plays this role.", T.c.dim[1], T.c.dim[2], T.c.dim[3], true)
+  end
+  GameTooltip:Show()
+end
+
+local function footerChip(w, onClick, tipTitle, tipBody)
+  local b = T.makeChip(frame, w, 22, 11)
+  b:SetScript("OnClick", onClick)
+  b:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine(type(tipTitle) == "function" and tipTitle() or tipTitle, 1, 1, 1)
+    local body = type(tipBody) == "function" and tipBody() or tipBody
+    if body then GameTooltip:AddLine(body, T.c.dim[1], T.c.dim[2], T.c.dim[3], true) end
+    GameTooltip:Show()
+  end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  return b
+end
+
+---------------------------------------------------------------- layout context
+local function newCtx()
+  local db = ns.db
+  db.ui = db.ui or {}
+  local x = {
+    frame = frame, T = T, db = db, state = {},
+    tip = showDungeonTooltip, roleTip = showRoleTooltip,
+  }
+  x.body = CreateFrame("Frame", nil, frame)
+  x.body:SetPoint("TOPLEFT", frame, "TOPLEFT", T.m.pad, -(T.m.titleH + T.m.headH))
+
+  -- Everything the grid needs to know about one character.
+  function x.info(name)
+    local ch = db.chars[name]
+    local r, g, b = classColor(ch.class)
+    return {
+      ch = ch, live = ns.CharLive(name), r = r, g = g, b = b, name = name, hidden = ch.hidden,
+      display = ns.ShortName(name), level = ch.level, class = ch.class,
+      className = className(ch.class),
+    }
+  end
+
+  -- Is `d` a dungeon this character should be offered? (level filter, but ticked ones stay)
+  function x.eligible(ch, d)
+    return not x.filterOn or Data.InRange(d, ch.level) or ch.dungeons[d.key]
+  end
+  return x
+end
+
+-- Per-refresh data for the grid: character order, each character's own dungeon list (lowest
+-- level first) and the length of the longest list.
+local function prepare()
+  local db = ns.db
+  -- Hidden characters only appear while the footer's "Hidden" chip is on.
+  if db.ui.showHidden and ns.HiddenCount() == 0 then db.ui.showHidden = nil end
+  ctx.chars = ns.CharList(db.ui.showHidden)
+  ctx.filterOn = db.settings.levelFilter
+  local all = Data.All()
+  local order = {}
+  for idx, d in ipairs(all) do order[d] = idx end
+  local function byLevel(a, b)
+    local ma, mb = a.min or 999, b.min or 999
+    if ma ~= mb then return ma < mb end
+    return order[a] < order[b]
+  end
+  ctx.lists, ctx.nSlots = {}, 0
+  for _, n in ipairs(ctx.chars) do
+    local ch, list = db.chars[n], {}
+    for _, d in ipairs(all) do
+      if ctx.eligible(ch, d) then list[#list + 1] = d end
+    end
+    table.sort(list, byLevel)
+    ctx.lists[n] = list
+    ctx.nSlots = math.max(ctx.nSlots, #list)
+  end
+end
+
+---------------------------------------------------------------- frame
+local function construct()
+  local m = T.m
+  frame = T.makeFrame()
+  frame:SetFrameStrata("HIGH")
+  frame:SetMovable(true); frame:EnableMouse(true); frame:SetClampedToScreen(true)
+  local p = ns.db.pos
+  if p then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("CENTER") end
+  frame:Hide()
+  tinsert(UISpecialFrames, frame.gname)
+  frame.titleFS:SetText(T.title or "Guild Group Intent")
+
+  local bar = CreateFrame("Frame", nil, frame)
+  bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT", -34, 0); bar:SetHeight(m.titleH)
+  bar:EnableMouse(true); bar:RegisterForDrag("LeftButton")
+  bar:SetScript("OnDragStart", function() frame:StartMoving() end)
+  bar:SetScript("OnDragStop", function()
+    frame:StopMovingOrSizing()
+    local a, _, b, x, y = frame:GetPoint()
+    ns.db.pos = { a, b, x, y }
+  end)
+
+  local cs = math.min(22, m.titleH - 4)
+  local close = T.makeChip(frame, cs, cs, 12)
+  close:SetPoint("TOPRIGHT", -8, -(m.titleH - cs) / 2)
+  close.label:SetText("x")
+  close:Skin("off", 1, 1, 1)
+  close:SetScript("OnClick", function() frame:Hide() end)
+  -- Minimise: collapses the window to the compact bar (Mini.lua). A short line, the universal mark.
+  local mini = T.makeChip(frame, cs, cs, 12)
+  mini:SetPoint("RIGHT", close, "LEFT", -4, 0)
+  -- The title drag strip runs under this spot; keep it from swallowing the click: stop it short
+  -- of the button and lift the button above it.
+  bar:SetPoint("TOPRIGHT", -(34 + cs + 6), 0)
+  mini:SetFrameLevel(bar:GetFrameLevel() + 5)
+  mini.label:SetText("")
+  mini:Skin("off", 1, 1, 1)
+  local dash = S.tex(mini, "OVERLAY", { 1, 1, 1, 0.8 })
+  dash:SetSize(10, 2); dash:SetPoint("CENTER", 0, -3)
+  mini:SetScript("OnClick", function() UI.Minimize() end)
+  mini:HookScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine("Minimise to a bar", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  mini:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  frame.miniBtn = mini
+
+  frame.live = S.text(frame, T.font, 11, T.c.dim, "RIGHT")
+  frame.live:SetPoint("RIGHT", frame, "TOPRIGHT", -(44 + cs + 8), -m.titleH / 2)
+  frame.dot = S.tex(frame, "OVERLAY", T.c.dim)
+  frame.dot:SetSize(8, 8); frame.dot:SetPoint("RIGHT", frame.live, "LEFT", -6, 0)
+
+  frame.status = S.text(frame, T.font, 10, T.c.dim)
+  frame.status:SetWordWrap(true)
+  frame.status:SetJustifyV("MIDDLE")
+  frame.status:SetHeight(32)
+  frame.status:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", m.pad, 8)
+
+  frame.auto = footerChip(130, function()
+    ns.db.settings.announce = not ns.db.settings.announce
+    ns.Refresh()
+  end, "Auto-announce", "When on, you may be the one who posts the group to guild chat.")
+  frame.filter = footerChip(104, function()
+    ns.db.settings.levelFilter = not ns.db.settings.levelFilter
+    ns.Refresh()
+  end, "Level filter", "When on, each character only shows dungeons inside its level range. "
+    .. "Ranges are approximate and generous; anything already ticked stays visible.")
+  -- Only visible when something is hidden. Click to reveal hidden characters (dimmed, each with a
+  -- restore button); click again to put them away.
+  frame.hiddenBtn = footerChip(104, function()
+    ns.db.ui.showHidden = (not ns.db.ui.showHidden) or nil
+    ns.Refresh()
+  end, "Hidden characters", function()
+    return "Click to show or tuck away the characters you've hidden. "
+      .. "Or type /ggi unhide <name> to bring one back."
+  end)
+  frame.auto:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -m.pad, 10)
+  frame.filter:SetPoint("RIGHT", frame.auto, "LEFT", -6, 0)
+  frame.hiddenBtn:SetPoint("RIGHT", frame.filter, "LEFT", -6, 0)
+
+  ctx = newCtx()
+  ns.Grid.build(ctx)
+  frame:SetScript("OnShow", UI.Refresh)
+end
+
+---------------------------------------------------------------- refresh
+local function refresh()
+  local db, m, c = ns.db, T.m, T.c
+  prepare()
+
+  local bw, bh = ns.Grid.refresh(ctx)
+  local width = math.max(m.minW, bw + m.pad * 2)
+  ctx.body:SetSize(width - m.pad * 2, bh)
+  frame:SetSize(width, m.titleH + m.headH + bh + m.footH)
+  -- Keep the whole pane on screen on narrow displays.
+  local fit = (UIParent:GetWidth() - 40) / width
+  frame:SetScale(math.min(1, math.max(0.5, fit)))
+
+  -- header + footer
+  local liveN = ns.LiveCount()
+  local needRole
+  for _, n in ipairs(ctx.chars) do
+    local ch = db.chars[n]
+    if next(ch.dungeons) ~= nil and not (ch.roles.T or ch.roles.H or ch.roles.D) then needRole = needRole or n end
+  end
+  if liveN > 0 then
+    frame.dot:SetVertexColor(c.ready[1], c.ready[2], c.ready[3], 1)
+    frame.live:SetTextColor(c.ready[1], c.ready[2], c.ready[3])
+    frame.live:SetText(liveN == 1 and "1 character live" or (liveN .. " characters live"))
+    frame.status:SetText("")
+  else
+    frame.dot:SetVertexColor(c.dim[1], c.dim[2], c.dim[3], 1)
+    frame.live:SetTextColor(c.dim[1], c.dim[2], c.dim[3])
+    frame.live:SetText("not signalling")
+    if needRole then
+      frame.status:SetText(ns.ShortName(needRole) .. " needs a role (T / H / D) to go live.")
+    else
+      frame.status:SetText("Click a dungeon on a character to go live. Hover for the full name and who is in.")
+    end
+  end
+  local hiddenN = ns.HiddenCount()
+  frame.hiddenBtn:SetShown(hiddenN > 0)
+  if hiddenN > 0 then
+    frame.hiddenBtn.label:SetText("Hidden: " .. hiddenN)
+    frame.hiddenBtn:Skin(db.ui.showHidden and "on" or "off", c.accent[1], c.accent[2], c.accent[3])
+  end
+  frame.status:SetWidth(math.max(80, width - m.pad * 2 - 260 - (hiddenN > 0 and 110 or 0)))
+  local filterOn = db.settings.levelFilter
+  frame.filter.label:SetText("Level filter: " .. (filterOn and "ON" or "OFF"))
+  frame.filter:Skin(filterOn and "on" or "off", c.ready[1], c.ready[2], c.ready[3])
+  local ann = db.settings.announce
+  frame.auto.label:SetText("Auto-announce: " .. (ann and "ON" or "OFF"))
+  frame.auto:Skin(ann and "on" or "off", c.ready[1], c.ready[2], c.ready[3])
+end
+
+-- Caught errors never reach the game's own error log, so keep them in saved data (last 10) with
+-- the phase and a stack. They are written to disk on /reload or logout.
+local function trace(e)
+  local stack = debugstack and debugstack(2, 10, 0) or ""
+  return tostring(e) .. "\n" .. stack
+end
+
+local function recordError(phase, err)
+  local db = ns.db
+  db.errors = db.errors or {}
+  table.insert(db.errors, {
+    when = date and date("%Y-%m-%d %H:%M:%S") or "?", phase = phase, err = tostring(err),
+  })
+  while #db.errors > 10 do table.remove(db.errors, 1) end
+end
+
+function UI.Refresh()
+  if not frame or not frame:IsShown() then return end
+  local ok, err = xpcall(refresh, trace)
+  if not ok then
+    recordError("refresh", err)
+    if tostring(err) ~= lastErr then -- say it once, not on every update
+      lastErr = tostring(err)
+      ns.Print("UI error: " .. lastErr)
+    end
+  end
+end
+
+function UI.Build()
+  if frame then return end
+  local ok, err = xpcall(construct, trace)
+  if not ok then
+    recordError("build", err)
+    if frame then frame:Hide() end
+    frame, ctx = nil, nil
+    ns.Print("The window failed to build: " .. tostring(err))
+  end
+end
+
+-- Fold the window into the compact bar / bring the window back. The bar remembers it was
+-- minimised across sessions; closing the window any other way (Esc, the x) does not.
+function UI.Minimize()
+  UI.Build()
+  if not frame then return end
+  ns.Mini.ShowBar(frame:IsShown() and frame or nil)
+  ns.db.ui.minimized = true
+  frame:Hide()
+end
+
+function UI.Restore()
+  ns.Mini.HideBar()
+  UI.Build()
+  if frame then frame:Show() end
+end
+
+function UI.Toggle()
+  UI.Build()
+  if not frame then return end
+  if ns.Mini.BarShown() then UI.Restore(); return end
+  if frame:IsShown() then frame:Hide() else frame:Show() end
+end
