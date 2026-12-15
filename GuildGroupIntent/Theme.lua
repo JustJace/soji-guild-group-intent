@@ -41,6 +41,7 @@ local T = {
   c = { dim = DIM, ready = READY, accent = ACCENT },
 }
 ns.Theme = T
+T.glyph = GLYPH
 
 ---------------------------------------------------------------- window + chips
 function T.makeFrame()
@@ -50,7 +51,8 @@ function T.makeFrame()
   local line = S.tex(f, "ARTWORK", ACCENT)
   line:SetPoint("TOPLEFT", 0, -T.m.titleH); line:SetPoint("TOPRIGHT", 0, -T.m.titleH); line:SetHeight(1)
   f.titleFS = S.text(f, S.FRIZ, 14, TEXT)
-  f.titleFS:SetPoint("LEFT", f, "TOPLEFT", 14, -T.m.titleH / 2)
+  f.titleFS:SetPoint("LEFT", f, "TOPLEFT", 36, -T.m.titleH / 2)
+  S.logo(f, 18, READY):SetPoint("LEFT", f, "TOPLEFT", 12, -T.m.titleH / 2)
   return f
 end
 

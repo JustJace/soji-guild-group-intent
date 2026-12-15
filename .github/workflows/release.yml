@@ -18,6 +18,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Tags are v<game version>.<build>[-alpha|-beta], e.g. v1.60.1.2-beta.
+      - name: Check the tag matches the game version
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+)(-(alpha|beta))?$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not v<game version>.<build>[-alpha|-beta]"
+            exit 1
+          fi
+          want=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+          have=$(sed -n 's/^## Interface: *\([0-9]*\).*/\1/p' GuildGroupIntent/GuildGroupIntent.toc)
+          if [ "$want" != "$have" ]; then
+            echo "::error::Tag is for interface $want but the .toc says $have"
+            exit 1
+          fi
+
       - name: Check Lua syntax
         run: |
           sudo apt-get update -qq

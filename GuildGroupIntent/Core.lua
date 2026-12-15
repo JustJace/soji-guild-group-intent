@@ -7,12 +7,11 @@ local HEARTBEAT = 60     -- how often we re-send our own state
 local DEFAULT_COOLDOWN = 10 * 60
 
 -- Every ticked character is its own signal, keyed "<playerId>/<character>". Two alts of the
--- same player on the same dungeon therefore count as two signups.
-ns.signals = {}   -- key -> { pid = key, owner, char, class, roles, dungeons, since, seq, seen, ann, mine }
+-- same player share one group slot (see Match.lua).
+ns.signals = {}   -- key -> { pid = key, owner, char, class, level, roles, dungeons, since, seq, seen, mine }
 ns.ready = {}     -- dungeon key -> Match result (only when a group can be formed)
 ns.counts = {}    -- dungeon key -> number of interested players
 ns.announced = {} -- dungeon key -> { key, t, dropped }
-local pending = {}
 local sentLive = {} -- character -> true once we have broadcast it as live (so we can withdraw it)
 
 local f = CreateFrame("Frame")
@@ -35,7 +34,6 @@ function ns.ShortName(full) return ((full or "?"):gsub("-", " ")) end
 local function now() return GetTime() end
 
 local function sigKey(pid, char) return pid .. "/" .. char end
-local function ownerOf(key) return key and key:match("^([^/]+)/") end
 
 ---------------------------------------------------------------------- state
 local db
@@ -99,11 +97,21 @@ local function charLive(name)
   if not (c.roles.T or c.roles.H or c.roles.D) then return false end
   return true -- no timeout: a character stays enlisted until its dungeons are unticked
 end
-ns.CharLive = charLive
+
+-- While you're in a party, raid or dungeon nothing signals. Ticks are kept, and signalling resumes
+-- by itself once you're out.
+function ns.Paused()
+  if IsInGroup() then return true end
+  local inside, kind = IsInInstance()
+  return (inside and (kind == "party" or kind == "raid")) and true or false
+end
+
+local function signalling(name) return not ns.Paused() and charLive(name) end
+ns.CharLive = signalling
 
 function ns.AnyLive()
   for name in pairs(db.chars) do
-    if charLive(name) then return true end
+    if signalling(name) then return true end
   end
   return false
 end
@@ -111,7 +119,7 @@ end
 function ns.LiveCount()
   local n = 0
   for name in pairs(db.chars) do
-    if charLive(name) then n = n + 1 end
+    if signalling(name) then n = n + 1 end
   end
   return n
 end
@@ -191,12 +199,11 @@ local function syncSelf()
     if s.owner == db.pid then ns.signals[key] = nil end
   end
   for name, c in pairs(db.chars) do
-    if charLive(name) then
+    if signalling(name) then
       local key = sigKey(db.pid, name)
       ns.signals[key] = {
         pid = key, owner = db.pid, char = name, class = c.class or "", level = c.level, roles = c.roles,
         dungeons = c.dungeons, since = c.since, seq = db.signal.seq, seen = now(), mine = true,
-        ann = db.settings.announce and true or false,
       }
     end
   end
@@ -204,57 +211,79 @@ end
 
 ---------------------------------------------------------------- announcing
 local function announceText(dungeonKey, res)
-  local by = { T = {}, H = {}, D = {} }
-  for _, m in ipairs(res.members) do
-    by[m.role][#by[m.role] + 1] = ns.ShortName(m.cand.char)
+  local names = {}
+  for _, m in ipairs(res.members) do names[#names + 1] = ns.ShortName(m.cand.char) end
+  local who, where = table.concat(names, ", "), Data.NameOf(dungeonKey)
+  local text
+  if #res.missing > 0 then
+    text = string.format("[GGI] %s, need %s (with %s)", where, table.concat(res.missing, " + "), who)
+  else
+    text = string.format("[GGI] %s is full: %s", where, who)
   end
-  local parts = {}
-  if #by.T > 0 then parts[#parts + 1] = "Tank " .. table.concat(by.T, ", ") end
-  if #by.H > 0 then parts[#parts + 1] = "Healer " .. table.concat(by.H, ", ") end
-  if #by.D > 0 then parts[#parts + 1] = "DPS " .. table.concat(by.D, ", ") end
-  local text = string.format("[GGI] %d guildies are up for %s: %s.", res.size, Data.NameOf(dungeonKey),
-    table.concat(parts, "; "))
-  if #res.missing > 0 then text = text .. " Still need: " .. table.concat(res.missing, ", ") .. "." end
-  text = text .. " Whisper them or form up!"
   return text:sub(1, 255)
 end
 
-local function sendGuild(text)
-  local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-  local ok, err = pcall(send, text, "GUILD")
-  if not ok then print_("Could not post to guild chat: " .. tostring(err)) end
-  return ok
-end
+-- Posting to guild chat only works straight from a click (the client blocks it from timers), so
+-- everyone in a ready group is offered the post and the first one to click sends it.
+local skipped = {} -- dungeon key -> { key, t, dropped } for "Not now"
+local posting      -- { dungeon, key, text } between the click and the message showing up
 
--- Only members who have auto-announce on can be elected, otherwise an opted-out
--- player with the lowest key would silence the whole group. Returns the winning PLAYER id.
-local function elected(res)
-  local keys = {}
+local function inGroup(res)
   for _, m in ipairs(res.members) do
-    if m.cand.ann then keys[#keys + 1] = m.pid end
+    if m.cand.mine then return true end
   end
-  return ownerOf(Election.Elect(keys))
+  return false
 end
 
-local function tryAnnounce(dkey, res)
-  if not db.settings.announce or not IsInGuild() then return end
-  if elected(res) ~= db.pid then return end
-  if not Election.ShouldAnnounce(ns.announced[dkey], res.key, now(), db.settings.cooldown) then return end
-  if pending[dkey] then return end
-  pending[dkey] = true
-  -- Small random delay: if someone else (e.g. with a slightly different view) announces
-  -- first, their "A" message arrives and cancels ours.
-  C_Timer.After(2 + math.random() * 3, function()
-    pending[dkey] = nil
-    local r = ns.ready[dkey]
-    if not r or elected(r) ~= db.pid then return end
-    if not Election.ShouldAnnounce(ns.announced[dkey], r.key, now(), db.settings.cooldown) then return end
-    ns.announced[dkey] = { key = r.key, t = now(), dropped = false }
-    if sendGuild(announceText(dkey, r)) then
-      Comms.Send(table.concat({ "A", Comms.VERSION, db.pid, dkey, r.key }, "|"))
+-- The first dungeon whose ready group this player should be offered: key, match result, message.
+function ns.NextOffer()
+  if posting or not db.settings.announce or not IsInGuild() then return end
+  for _, d in ipairs(Data.All()) do
+    local res = ns.ready[d.key]
+    if res and inGroup(res) and Election.ShouldAnnounce(ns.announced[d.key], res.key, now(), db.settings.cooldown)
+      and Election.ShouldAnnounce(skipped[d.key], res.key, now(), db.settings.cooldown) then
+      return d.key, res, announceText(d.key, res)
     end
+  end
+end
+
+function ns.SkipGroup(dkey)
+  local res = ns.ready[dkey]
+  if res then skipped[dkey] = { key = res.key, t = now(), dropped = false } end
+  ns.Refresh()
+end
+
+-- Must be called directly from a click.
+function ns.PostGroup(dkey)
+  local res = ns.ready[dkey]
+  if not res then return ns.Refresh() end
+  local mine = { dungeon = dkey, key = res.key, text = announceText(dkey, res) }
+  posting = mine
+  local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+  local ok, err = pcall(send, mine.text, "GUILD")
+  if not ok then
+    posting = nil
+    print_("Could not post to guild chat: " .. tostring(err))
+  end
+  -- A blocked send still "succeeds", so only the message showing up counts.
+  C_Timer.After(5, function()
+    if posting ~= mine then return end
+    posting = nil
+    print_("That message did not show up in guild chat.")
     ns.Refresh()
   end)
+  ns.Refresh()
+end
+
+local function onGuildChat(text)
+  local mine = posting
+  if not mine then return end
+  local ok, same = pcall(function() return text == mine.text end)
+  if not (ok and same) then return end
+  posting = nil
+  ns.announced[mine.dungeon] = { key = mine.key, t = now(), dropped = false }
+  Comms.Send(table.concat({ "P", Comms.VERSION, db.pid, mine.dungeon, mine.key }, "|"))
+  ns.Refresh()
 end
 
 ----------------------------------------------------------------- evaluation
@@ -279,11 +308,11 @@ function ns.Evaluate()
     local res = Match.Best(cands)
     if res.ready then
       ns.ready[d.key] = res
-      tryAnnounce(d.key, res)
-    elseif ns.announced[d.key] then
-      -- Keep the record (cooldown still applies) but note the group fell apart,
-      -- so the same people re-forming later can be announced again after the cooldown.
-      ns.announced[d.key].dropped = true
+    else
+      -- Keep the records (cooldown still applies) but note the group fell apart,
+      -- so the same people re-forming later can be offered again after the cooldown.
+      if ns.announced[d.key] then ns.announced[d.key].dropped = true end
+      if skipped[d.key] then skipped[d.key].dropped = true end
     end
   end
 end
@@ -292,6 +321,7 @@ function ns.Refresh()
   ns.Evaluate()
   if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
   if ns.Mini then ns.Mini.Refresh() end
+  if ns.Prompt then ns.Prompt.Refresh() end
 end
 
 ------------------------------------------------------------------ broadcasting
@@ -307,7 +337,7 @@ function ns.Broadcast()
     local i = 0
     for name in pairs(db.chars) do
       local key = sigKey(db.pid, name)
-      if charLive(name) then
+      if signalling(name) then
         sentLive[name] = true
         local msg = Comms.EncodeState(ns.signals[key])
         C_Timer.After(i * 0.3, function() Comms.Send(msg) end)
@@ -358,7 +388,7 @@ function ns.ToggleDungeon(name, key)
     -- fits every built-in dungeon at once with room to spare.
     c.dungeons[key] = true
     local probe = Comms.EncodeState({ pid = db.pid, char = name, class = c.class, level = c.level, roles = c.roles,
-      dungeons = c.dungeons, since = 0, seq = db.signal.seq, ann = true })
+      dungeons = c.dungeons, since = 0, seq = db.signal.seq })
     if #probe > 250 then
       c.dungeons[key] = nil
       print_("That is too many custom dungeons to sync at once; untick some first.")
@@ -394,7 +424,7 @@ local function onAddonMessage(prefix, text, channel, sender)
     if old and m.seq < old.seq then return end -- out-of-order delivery
     ns.signals[key] = {
       pid = key, owner = m.pid, char = m.char, class = m.class, level = m.level, roles = m.roles,
-      dungeons = m.dungeons, since = m.since, seq = m.seq, seen = now(), ann = m.ann,
+      dungeons = m.dungeons, since = m.since, seq = m.seq, seen = now(),
     }
   elseif m.type == "W" then
     if m.char then
@@ -408,13 +438,22 @@ local function onAddonMessage(prefix, text, channel, sender)
     if ns.AnyLive() then
       C_Timer.After(0.5 + math.random() * 2.5, ns.Broadcast)
     end
-  elseif m.type == "A" then
+  elseif m.type == "P" then
     ns.announced[m.dungeon] = { key = m.key, t = now(), dropped = false }
   end
   ns.Refresh()
 end
 
 ---------------------------------------------------------------------- events
+local wasPaused
+local function checkPause()
+  local p = ns.Paused()
+  if p == wasPaused then return end
+  wasPaused = p
+  ns.Refresh()
+  ns.Broadcast() -- withdraws when pausing, re-sends when resuming
+end
+
 f:SetScript("OnEvent", function(_, event, ...)
   if event == "ADDON_LOADED" then
     if ... ~= ADDON then return end
@@ -440,14 +479,23 @@ f:SetScript("OnEvent", function(_, event, ...)
     C_Timer.NewTicker(10, function() -- prune guildmates who stopped sending heartbeats
       if not InCombatLockdown() then ns.Refresh() end
     end)
+  elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+    if db then checkPause() end
   elseif event == "PLAYER_LEVEL_UP" then
     registerCurrentChar() -- the API can lag a tick behind on this event
     C_Timer.After(1, function() registerCurrentChar(); ns.Refresh() end)
   elseif event == "CHAT_MSG_ADDON" then
     onAddonMessage(...)
+  elseif event == "CHAT_MSG_GUILD" then
+    onGuildChat(...)
+  elseif event == "PLAYER_REGEN_DISABLED" then
+    if ns.Prompt then C_Timer.After(0.1, ns.Prompt.Refresh) end
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    ns.Refresh()
   elseif event == "ADDON_ACTION_BLOCKED" then
     if ... == ADDON then
-      print_("|cffff5555Blizzard blocked a guild chat post from this addon.|r Open /ggi and report it; announcements will not work on this client.")
+      posting = nil
+      print_("|cffff5555Blizzard blocked the guild chat post.|r Please type it yourself and report this.")
     end
   end
 end)
@@ -456,6 +504,11 @@ f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("CHAT_MSG_ADDON")
 f:RegisterEvent("PLAYER_LEVEL_UP")
 f:RegisterEvent("ADDON_ACTION_BLOCKED")
+f:RegisterEvent("CHAT_MSG_GUILD")
+f:RegisterEvent("GROUP_ROSTER_UPDATE")
+f:RegisterEvent("PLAYER_ENTERING_WORLD")
+f:RegisterEvent("PLAYER_REGEN_DISABLED")
+f:RegisterEvent("PLAYER_REGEN_ENABLED")
 
 -------------------------------------------------------------------- slash cmd
 SLASH_GGI1 = "/ggi"
@@ -531,14 +584,14 @@ SlashCmdList.GGI = function(msg)
   elseif cmd == "announce" then
     local v = rest:lower()
     if v == "on" then db.settings.announce = true elseif v == "off" then db.settings.announce = false end
-    print_("Auto-announce is " .. (db.settings.announce and "ON" or "OFF") .. ".")
+    print_("Group alerts are " .. (db.settings.announce and "ON" or "OFF") .. ".")
   elseif cmd == "cooldown" and tonumber(rest) then
     db.settings.cooldown = math.max(0, tonumber(rest)) * 60
     print_("Announce cooldown: " .. tonumber(rest) .. " min.")
   elseif cmd == "status" then
     local n = 0
     for _ in pairs(ns.signals) do n = n + 1 end
-    print_(string.format("%d guildie(s) signalling. Auto-announce %s. Your id: %s", n,
+    print_(string.format("%d guildie(s) signalling. Group alerts %s. Your id: %s", n,
       db.settings.announce and "ON" or "OFF", db.pid))
   else
     print_("/ggi (open window), /ggi withdraw, /ggi announce on/off, /ggi cooldown <min>")

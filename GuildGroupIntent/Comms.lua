@@ -1,8 +1,8 @@
 -- Addon-message protocol over the GUILD channel. Encode/Decode are pure.
---   S|1|pid|Char-Realm|CLASS|TH|since|seq|KEY,KEY|ann|level   state (ann = 1 if willing to announce)
+--   S|1|pid|Char-Realm|CLASS|TH|since|seq|KEY,KEY|1|level   state (field 10 is unused)
 --   W|1|pid[|Char-Name]                              withdraw one character (or all, if no name)
 --   Q|1|pid                                          "please re-send your state" (on login)
---   A|1|pid|DUNGEONKEY|participantsKey               announced (suppresses duplicates)
+--   P|1|pid|DUNGEONKEY|participantsKey               posted to guild chat (stops other offers)
 local _, ns = ...
 local Comms = {}
 ns.Comms = Comms
@@ -34,11 +34,11 @@ function Comms.EncodeState(sig)
   return table.concat({
     "S", Comms.VERSION, sig.owner or sig.pid, sig.char, sig.class or "", roles,
     tostring(sig.since), tostring(sig.seq or 0), table.concat(keys, ","),
-    sig.ann and "1" or "0", tostring(sig.level or 0),
+    "1", tostring(sig.level or 0),
   }, "|")
 end
 
--- Returns a table { type = "S"|"W"|"Q"|"A", pid = ..., ... } or nil for junk / other versions.
+-- Returns a table { type = "S"|"W"|"Q"|"P", pid = ..., ... } or nil for junk / other versions.
 function Comms.Decode(text)
   if type(text) ~= "string" then return nil end
   local p = split(text)
@@ -52,14 +52,13 @@ function Comms.Decode(text)
     return {
       type = "S", pid = p[3], char = p[4], class = p[5], roles = roles,
       since = tonumber(p[7]) or 0, seq = tonumber(p[8]) or 0, dungeons = dungeons,
-      ann = p[10] ~= "0", -- older/missing flag counts as "willing to announce"
       level = tonumber(p[11]) or 0,
     }
   elseif t == "W" or t == "Q" then
     return { type = t, pid = p[3], char = (p[4] and p[4] ~= "") and p[4] or nil }
-  elseif t == "A" then
+  elseif t == "P" then
     if not p[4] or not p[5] then return nil end
-    return { type = "A", pid = p[3], dungeon = p[4], key = p[5] }
+    return { type = "P", pid = p[3], dungeon = p[4], key = p[5] }
   end
   return nil
 end

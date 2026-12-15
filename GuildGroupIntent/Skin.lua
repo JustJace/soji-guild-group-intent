@@ -77,6 +77,16 @@ function S.baseChip(parent, w, h, font, size)
   return b
 end
 
+-- The party-of-three mark (white artwork, tinted at draw time).
+S.GLYPH = "Interface/AddOns/GuildGroupIntent/media/minimap_party.tga" -- forward slashes on purpose
+function S.logo(parent, size, c)
+  local t = parent:CreateTexture(nil, "OVERLAY")
+  t:SetTexture(S.GLYPH)
+  t:SetSize(size, size)
+  t:SetVertexColor(c[1], c[2], c[3], 1)
+  return t
+end
+
 -- The window frame. It gets a global name so Esc can close it (UISpecialFrames).
 function S.newFrame()
   local f = CreateFrame("Frame", "GGIFrame", UIParent)

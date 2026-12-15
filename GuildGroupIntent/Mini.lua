@@ -10,7 +10,7 @@ local Data, S = ns.Data, ns.Skin
 local Mini = {}
 ns.Mini = Mini
 
-local GLYPH = "Interface/AddOns/GuildGroupIntent/media/minimap_party.tga" -- forward slashes on purpose
+local GLYPH = S.GLYPH
 local IDLE, LIVE, READY = { 0.62, 0.66, 0.72 }, { 0.30, 0.85, 0.50 }, { 1.00, 0.82, 0.35 }
 local DIM, TEXT = { 0.50, 0.55, 0.62 }, { 0.92, 0.94, 0.96 }
 local atan2 = math.atan2 or math.atan
@@ -73,7 +73,7 @@ local function fillTooltip(owner, anchor, hints)
   GameTooltip:SetOwner(owner, anchor)
   GameTooltip:AddLine("Guild Group Intent", 1, 1, 1)
   if sum.live == 0 then
-    GameTooltip:AddLine("Not signalling.", DIM[1], DIM[2], DIM[3])
+    GameTooltip:AddLine(ns.Paused() and "Paused while grouped or in a dungeon." or "Not signalling.", DIM[1], DIM[2], DIM[3])
   else
     GameTooltip:AddLine(sum.live == 1 and "1 character live" or (sum.live .. " characters live"),
       LIVE[1], LIVE[2], LIVE[3])
@@ -209,10 +209,8 @@ local function buildBar()
   S.outline(bar, 1, { 1, 1, 1, 0.10 }, "BORDER")
   bar.hover = S.tex(bar, "ARTWORK", { 1, 1, 1, 0.04 }); bar.hover:SetAllPoints(); bar.hover:Hide()
 
-  bar.dot = S.tex(bar, "OVERLAY", IDLE)
-  bar.dot:SetSize(8, 8)
+  bar.logo = S.logo(bar, 18, IDLE) -- tinted by state, like the minimap button
   bar.idle = S.text(bar, S.FRIZ, 11, DIM)
-  bar.idle:SetText("not signalling")
   bar.more = S.text(bar, S.FRIZ, 10, DIM)
   bar.crests = {}
   bar.dungeons = S.text(bar, S.FRIZ, 12, TEXT)
@@ -266,15 +264,16 @@ local function refreshBar()
   if not bar or not bar:IsShown() then return end
   local db, sum = ns.db, Mini.Summary()
   local c = stateColour(sum)
-  bar.dot:SetVertexColor(c[1], c[2], c[3], 1)
+  bar.logo:SetVertexColor(c[1], c[2], c[3], 1)
 
-  local x = 12
-  bar.dot:ClearAllPoints(); bar.dot:SetPoint("LEFT", bar, "LEFT", x, 0)
-  x = x + 8 + 8
+  local x = 8
+  bar.logo:ClearAllPoints(); bar.logo:SetPoint("LEFT", bar, "LEFT", x, 0)
+  x = x + 18 + 8
 
   for _, t in ipairs(bar.crests) do t:Hide() end
   bar.more:Hide()
   if sum.live == 0 then
+    bar.idle:SetText(ns.Paused() and "paused" or "not signalling")
     bar.idle:Show()
     bar.idle:ClearAllPoints(); bar.idle:SetPoint("LEFT", bar, "LEFT", x, 0)
     x = x + bar.idle:GetStringWidth()

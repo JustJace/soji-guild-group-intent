@@ -1,17 +1,7 @@
--- Pure Lua: who announces, and whether an announcement is still warranted.
+-- Pure Lua: whether announcing a ready group is still warranted.
 local _, ns = ...
 local Election = {}
 ns.Election = Election
-
--- Every client sees the same participants, so "lowest player id" is a rule all of them
--- agree on without any negotiation.
-function Election.Elect(pids)
-  local best
-  for _, pid in ipairs(pids) do
-    if not best or pid < best then best = pid end
-  end
-  return best
-end
 
 -- rec = { key = participant-set key, t = time, dropped = bool } for the last announcement
 -- of this dungeon. A group that has stayed ready continuously is never announced twice.

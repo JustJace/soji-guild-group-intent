@@ -195,7 +195,7 @@ local function construct()
   frame.auto = footerChip(130, function()
     ns.db.settings.announce = not ns.db.settings.announce
     ns.Refresh()
-  end, "Auto-announce", "When on, you may be the one who posts the group to guild chat.")
+  end, "Group alerts", "When on, a dialog offers to post to guild chat when you're part of a ready group.")
   frame.filter = footerChip(104, function()
     ns.db.settings.levelFilter = not ns.db.settings.levelFilter
     ns.Refresh()
@@ -247,8 +247,10 @@ local function refresh()
   else
     frame.dot:SetVertexColor(c.dim[1], c.dim[2], c.dim[3], 1)
     frame.live:SetTextColor(c.dim[1], c.dim[2], c.dim[3])
-    frame.live:SetText("not signalling")
-    if needRole then
+    frame.live:SetText(ns.Paused() and "paused" or "not signalling")
+    if ns.Paused() then
+      frame.status:SetText("Paused while you're in a group or dungeon. Your ticks are kept.")
+    elseif needRole then
       frame.status:SetText(ns.ShortName(needRole) .. " needs a role (T / H / D) to go live.")
     else
       frame.status:SetText("Click a dungeon on a character to go live. Hover for the full name and who is in.")
@@ -265,7 +267,7 @@ local function refresh()
   frame.filter.label:SetText("Level filter: " .. (filterOn and "ON" or "OFF"))
   frame.filter:Skin(filterOn and "on" or "off", c.ready[1], c.ready[2], c.ready[3])
   local ann = db.settings.announce
-  frame.auto.label:SetText("Auto-announce: " .. (ann and "ON" or "OFF"))
+  frame.auto.label:SetText("Group alerts: " .. (ann and "ON" or "OFF"))
   frame.auto:Skin(ann and "on" or "off", c.ready[1], c.ready[2], c.ready[3])
 end
 

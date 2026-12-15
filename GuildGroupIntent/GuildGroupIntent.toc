@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Guild Group Intent
-## Notes: Signal which dungeons your characters want to run and as what role. When 3+ guildies can fill a group, one of them announces it in guild chat.
+## Notes: Signal which dungeons your characters want to run and as what role. When 3+ guildies can fill a group, you can post it to guild chat with one click.
 ## Author: Guild
 ## Version: @project-version@
 ## X-Curse-Project-ID: 1870241
@@ -17,3 +17,4 @@ Theme.lua
 Grid.lua
 UI.lua
 Mini.lua
+Prompt.lua
