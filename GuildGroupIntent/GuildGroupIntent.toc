@@ -1,5 +1,5 @@
 ## Interface: 16001
-## Title: Guild Group Intent
+## Title: Soji's Guild Group Intent
 ## Notes: Signal which dungeons your characters want to run and as what role. When 3+ guildies can fill a group, you can post it to guild chat with one click.
 ## Author: Guild
 ## Version: @project-version@
@@ -14,6 +14,7 @@ Comms.lua
 Core.lua
 Skin.lua
 Theme.lua
+Hours.lua
 Grid.lua
 UI.lua
 Mini.lua

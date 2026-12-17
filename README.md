@@ -1,6 +1,6 @@
-# Guild Group Intent (WoW: Forever)
+# Soji's Guild Group Intent (WoW: Forever)
 
-Tick the dungeons you'd run and the roles you can play. When **3+ different guildies** can fill roles
+Choose the dungeons you'd run and the roles you can play. When **3+ different guildies** can fill roles
 for the same dungeon, they can post it to guild chat with one click, e.g.
 
 > [GGI] Ruins of Lordaeron, need 2 DPS (with Aldor, Mira, Zed)
@@ -20,14 +20,18 @@ you log into with the addon appears as a row automatically. Everything is a sing
 - **Group alerts** (footer) toggles the dialog that offers to post a ready group to guild chat.
 - Hover a dungeon to see who is signed up and what is still missing; a green bar marks a dungeon a group can form for.
 
-**Hiding a character** (bank alts, characters you're not focusing on): click the small **eye** icon at the right edge of its row (or `/ggi hide <name>`). It leaves the list and stops signalling; its dungeons and roles are remembered. A **Hidden: N** button appears at the bottom; click it to show hidden characters dimmed, each with an open-eye icon to restore it (or `/ggi unhide <name>`). Your last visible character can't be hidden.
+**Hiding a character** (bank alts, characters you're not focusing on): click the small **eye** icon at the right edge of its row (or `/ggi hide <name>`). It leaves the list and stops signalling; its dungeons and roles are remembered. A **Hidden: N** button appears at the bottom; click it to show hidden characters dimmed, each with an open-eye icon to show it again (or `/ggi unhide <name>`). Your last visible character can't be hidden.
 
-Any number of your characters can be live at once, but **one player fills only one slot per group**: two alts ticked for the same dungeon count as one
+Any number of your characters can be live at once, but **one player fills only one slot per group**: two alts chosen for the same dungeon count as one
 person (the group needs 3 different players).
-`/ggi withdraw` unticks everything on every character.
+`/ggi withdraw` clears every choice on every character.
 
-While you're in a party, raid or dungeon, signalling **pauses** for all your characters. Your ticks are kept,
+While you're in a party, raid or dungeon, signalling **pauses** for all your characters. Your choices are kept,
 and it resumes by itself once you're out.
+
+**Looking hours:** drag the two handles at the bottom of the window to set a start and stop time, and click the
+button beside them to choose **During these hours** or **Outside these hours**.
+Signalling pauses the rest of the time. Times use your computer's clock.
 
 When a group can form, everyone in it gets a **Group ready** dialog showing who is in, what is still needed and
 the exact message. The first to click **Post to guild** sends it and the others' dialogs close. **Not now**

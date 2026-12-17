@@ -2,7 +2,7 @@
 -- character row, soft colour washes for selected buttons, our own sharp role emblems.
 -- This file only BUILDS widgets; behaviour lives in UI.lua and Grid.lua.
 --
---   m          metrics (pad, titleH, headH, rowH, footH, cellW, cellH, cellGap, leftW, rightW,
+--   m          metrics (pad, titleH, headH, rowH, cellW, cellH, cellGap, leftW, rightW,
 --              nameX, roleX, roleStep, roleSize, minW)
 --   c          colours (dim, ready, accent) used for status text and tooltips
 --   makeFrame()                -> window frame with .titleFS
@@ -28,10 +28,10 @@ local GLYPH = {
 }
 
 local T = {
-  title = "Guild Group Intent",
+  title = "Soji's Guild Group Intent",
   font = S.FRIZ,
   m = {
-    pad = 14, titleH = 34, headH = 8, footH = 52, minW = 720,
+    pad = 14, titleH = 34, headH = 8, minW = 820, gap = 8,
     cellW = 46, cellGap = 3, cellH = 34, rowH = 54,
     -- left block: portrait 12-54 | level 62-94 (centred) | name 104-212 | roles 224-338
     -- (40 apart) | dungeon buttons start 352 | eye in the last rightW px of the row.
@@ -117,10 +117,7 @@ function T.makeRow(parent)
   end)
   row.hideBtn:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:AddLine(row.isHidden and "Restore this character" or "Hide this character", 1, 1, 1)
-    GameTooltip:AddLine(row.isHidden and "It will signal again if it still has dungeons ticked."
-      or "It stops signalling and leaves the list. Bring it back with the Hidden button at the bottom.",
-      DIM[1], DIM[2], DIM[3], true)
+    GameTooltip:AddLine(row.isHidden and "Show this character" or "Hide this character", 1, 1, 1)
     GameTooltip:Show()
   end)
   row.hideBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)

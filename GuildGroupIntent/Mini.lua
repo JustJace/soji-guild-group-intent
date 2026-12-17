@@ -71,9 +71,9 @@ end
 local function fillTooltip(owner, anchor, hints)
   local sum = Mini.Summary()
   GameTooltip:SetOwner(owner, anchor)
-  GameTooltip:AddLine("Guild Group Intent", 1, 1, 1)
+  GameTooltip:AddLine("Soji's Guild Group Intent", 1, 1, 1)
   if sum.live == 0 then
-    GameTooltip:AddLine(ns.Paused() and "Paused while grouped or in a dungeon." or "Not signalling.", DIM[1], DIM[2], DIM[3])
+    GameTooltip:AddLine(ns.Paused() and (ns.PauseReason() == "hours" and "Paused until your looking hours." or "Paused while grouped or in a dungeon.") or "Not signalling.", DIM[1], DIM[2], DIM[3])
   else
     GameTooltip:AddLine(sum.live == 1 and "1 character live" or (sum.live .. " characters live"),
       LIVE[1], LIVE[2], LIVE[3])

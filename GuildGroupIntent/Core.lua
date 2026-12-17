@@ -59,6 +59,7 @@ local function initDB()
   if s.announce == nil then s.announce = true end
   if s.levelFilter == nil then s.levelFilter = true end
   s.cooldown = s.cooldown or DEFAULT_COOLDOWN
+  s.hours = s.hours or ns.Hours.Default()
   -- Per-character config: db.chars[name] = { class, level, roles, dungeons, since, hidden }.
   -- A character is LIVE when it has a role and a dungeon; there is no separate on/off switch.
   db.signal = db.signal or {}
@@ -98,13 +99,16 @@ local function charLive(name)
   return true -- no timeout: a character stays enlisted until its dungeons are unticked
 end
 
--- While you're in a party, raid or dungeon nothing signals. Ticks are kept, and signalling resumes
--- by itself once you're out.
-function ns.Paused()
-  if IsInGroup() then return true end
+-- Nothing signals while you're in a party, raid or dungeon, or outside your looking hours. Choices
+-- are kept, and signalling resumes by itself. Returns "group", "hours" or nil.
+function ns.PauseReason()
+  if IsInGroup() then return "group" end
   local inside, kind = IsInInstance()
-  return (inside and (kind == "party" or kind == "raid")) and true or false
+  if inside and (kind == "party" or kind == "raid") then return "group" end
+  if not ns.Hours.Active(db.settings.hours, ns.Hours.Now()) then return "hours" end
 end
+
+function ns.Paused() return ns.PauseReason() ~= nil end
 
 local function signalling(name) return not ns.Paused() and charLive(name) end
 ns.CharLive = signalling
@@ -391,7 +395,7 @@ function ns.ToggleDungeon(name, key)
       dungeons = c.dungeons, since = 0, seq = db.signal.seq })
     if #probe > 250 then
       c.dungeons[key] = nil
-      print_("That is too many custom dungeons to sync at once; untick some first.")
+      print_("That is too many custom dungeons to sync at once; remove some of your choices first.")
       return
     end
   end
@@ -453,6 +457,13 @@ local function checkPause()
   ns.Refresh()
   ns.Broadcast() -- withdraws when pausing, re-sends when resuming
 end
+ns.CheckPause = checkPause
+
+function ns.SetHours(from, to, outside)
+  db.settings.hours = { from = from, to = to, outside = outside }
+  checkPause()
+  ns.Refresh()
+end
 
 f:SetScript("OnEvent", function(_, event, ...)
   if event == "ADDON_LOADED" then
@@ -477,7 +488,9 @@ f:SetScript("OnEvent", function(_, event, ...)
       ns.Refresh()
     end)
     C_Timer.NewTicker(10, function() -- prune guildmates who stopped sending heartbeats
-      if not InCombatLockdown() then ns.Refresh() end
+      if InCombatLockdown() then return end
+      ns.CheckPause() -- looking hours start and end on the clock
+      ns.Refresh()
     end)
   elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
     if db then checkPause() end
@@ -520,7 +533,7 @@ SlashCmdList.GGI = function(msg)
     ns.UI.Toggle()
   elseif cmd == "withdraw" then
     ns.Withdraw()
-    print_("All dungeons unticked on every character.")
+    print_("All dungeon choices cleared on every character.")
   elseif cmd == "add" and rest ~= "" then
     local key = Data.AddCustom(rest)
     if key then

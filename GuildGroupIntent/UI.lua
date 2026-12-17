@@ -143,7 +143,7 @@ local function construct()
   if p then frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else frame:SetPoint("CENTER") end
   frame:Hide()
   tinsert(UISpecialFrames, frame.gname)
-  frame.titleFS:SetText(T.title or "Guild Group Intent")
+  frame.titleFS:SetText(T.title or "Soji's Guild Group Intent")
 
   local bar = CreateFrame("Frame", nil, frame)
   bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT", -34, 0); bar:SetHeight(m.titleH)
@@ -186,11 +186,9 @@ local function construct()
   frame.dot = S.tex(frame, "OVERLAY", T.c.dim)
   frame.dot:SetSize(8, 8); frame.dot:SetPoint("RIGHT", frame.live, "LEFT", -6, 0)
 
-  frame.status = S.text(frame, T.font, 10, T.c.dim)
-  frame.status:SetWordWrap(true)
-  frame.status:SetJustifyV("MIDDLE")
-  frame.status:SetHeight(32)
-  frame.status:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", m.pad, 8)
+  frame.status = S.text(frame, T.font, 11, T.c.dim, "RIGHT")
+  frame.status:SetWordWrap(false)
+  frame.status:SetPoint("RIGHT", frame, "BOTTOMRIGHT", -m.pad, ns.Hours.TEXT_Y)
 
   frame.auto = footerChip(130, function()
     ns.db.settings.announce = not ns.db.settings.announce
@@ -200,19 +198,24 @@ local function construct()
     ns.db.settings.levelFilter = not ns.db.settings.levelFilter
     ns.Refresh()
   end, "Level filter", "When on, each character only shows dungeons inside its level range. "
-    .. "Ranges are approximate and generous; anything already ticked stays visible.")
+    .. "Ranges are approximate and generous; anything already chosen stays visible.")
   -- Only visible when something is hidden. Click to reveal hidden characters (dimmed, each with a
   -- restore button); click again to put them away.
   frame.hiddenBtn = footerChip(104, function()
     ns.db.ui.showHidden = (not ns.db.ui.showHidden) or nil
     ns.Refresh()
-  end, "Hidden characters", function()
-    return "Click to show or tuck away the characters you've hidden. "
-      .. "Or type /ggi unhide <name> to bring one back."
-  end)
-  frame.auto:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -m.pad, 10)
-  frame.filter:SetPoint("RIGHT", frame.auto, "LEFT", -6, 0)
-  frame.hiddenBtn:SetPoint("RIGHT", frame.filter, "LEFT", -6, 0)
+  end, "Hidden characters")
+  frame.auto:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -m.pad, 14)
+  frame.filter:SetPoint("RIGHT", frame.auto, "LEFT", -m.gap, 0)
+  frame.hiddenBtn:SetPoint("RIGHT", frame.filter, "LEFT", -m.gap, 0)
+
+  frame.hours = ns.Hours.Build(frame, function() return ns.db.settings.hours end, ns.SetHours)
+  frame.hours:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", m.pad, 0)
+  frame.hours:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -m.pad, 0)
+
+  -- the status text and buttons sit over the slider strip, so keep them above it
+  local above = frame.hours:GetFrameLevel() + 5
+  for _, b in ipairs({ frame.auto, frame.filter, frame.hiddenBtn }) do b:SetFrameLevel(above) end
 
   ctx = newCtx()
   ns.Grid.build(ctx)
@@ -227,7 +230,7 @@ local function refresh()
   local bw, bh = ns.Grid.refresh(ctx)
   local width = math.max(m.minW, bw + m.pad * 2)
   ctx.body:SetSize(width - m.pad * 2, bh)
-  frame:SetSize(width, m.titleH + m.headH + bh + m.footH)
+  frame:SetSize(width, m.titleH + m.headH + bh + ns.Hours.HEIGHT)
   -- Keep the whole pane on screen on narrow displays.
   local fit = (UIParent:GetWidth() - 40) / width
   frame:SetScale(math.min(1, math.max(0.5, fit)))
@@ -248,8 +251,11 @@ local function refresh()
     frame.dot:SetVertexColor(c.dim[1], c.dim[2], c.dim[3], 1)
     frame.live:SetTextColor(c.dim[1], c.dim[2], c.dim[3])
     frame.live:SetText(ns.Paused() and "paused" or "not signalling")
-    if ns.Paused() then
-      frame.status:SetText("Paused while you're in a group or dungeon. Your ticks are kept.")
+    local why = ns.PauseReason()
+    if why == "hours" then
+      frame.status:SetText("Paused until your looking hours. Your choices are kept.")
+    elseif why then
+      frame.status:SetText("Paused while you're in a group or dungeon. Your choices are kept.")
     elseif needRole then
       frame.status:SetText(ns.ShortName(needRole) .. " needs a role (T / H / D) to go live.")
     else
@@ -260,9 +266,11 @@ local function refresh()
   frame.hiddenBtn:SetShown(hiddenN > 0)
   if hiddenN > 0 then
     frame.hiddenBtn.label:SetText("Hidden: " .. hiddenN)
-    frame.hiddenBtn:Skin(db.ui.showHidden and "on" or "off", c.accent[1], c.accent[2], c.accent[3])
+    frame.hiddenBtn:Skin(db.ui.showHidden and "off" or "on", c.ready[1], c.ready[2], c.ready[3])
   end
-  frame.status:SetWidth(math.max(80, width - m.pad * 2 - 260 - (hiddenN > 0 and 110 or 0)))
+  local buttons = 130 + m.gap + 104 + (hiddenN > 0 and (m.gap + 104) or 0)
+  frame.status:SetWidth(width - m.pad * 2 - 360) -- the rest of the line belongs to the hours readout
+  frame.hours:Update(width - m.pad * 2 - buttons - m.gap)
   local filterOn = db.settings.levelFilter
   frame.filter.label:SetText("Level filter: " .. (filterOn and "ON" or "OFF"))
   frame.filter:Skin(filterOn and "on" or "off", c.ready[1], c.ready[2], c.ready[3])
