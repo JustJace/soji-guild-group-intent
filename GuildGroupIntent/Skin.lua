@@ -35,16 +35,18 @@ end
 function S.outline(f, th, c, layer)
   th = th or 1
   local o = { t = {} }
-  local function mk(p1, p2, horizontal)
+  -- The top and bottom strips run the full width; the side strips stop short of them, so the
+  -- corners are covered once (overlap shows as bright knobs on a see-through outline).
+  local function mk(p1, p2, horizontal, dy)
     local x = S.tex(f, layer or "BORDER", c)
-    x:SetPoint(p1); x:SetPoint(p2)
+    x:SetPoint(p1, f, p1, 0, dy or 0); x:SetPoint(p2, f, p2, 0, -(dy or 0))
     if horizontal then x:SetHeight(th) else x:SetWidth(th) end
     o.t[#o.t + 1] = x
   end
   mk("TOPLEFT", "TOPRIGHT", true)
   mk("BOTTOMLEFT", "BOTTOMRIGHT", true)
-  mk("TOPLEFT", "BOTTOMLEFT", false)
-  mk("TOPRIGHT", "BOTTOMRIGHT", false)
+  mk("TOPLEFT", "BOTTOMLEFT", false, -th)
+  mk("TOPRIGHT", "BOTTOMRIGHT", false, -th)
   function o.Set(self, r, g, b, a)
     for _, x in ipairs(self.t) do x:SetVertexColor(r, g, b, a or 1) end
   end

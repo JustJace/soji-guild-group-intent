@@ -17,6 +17,7 @@ end
 local function makeCell(ctx, row)
   local m = ctx.T.m
   local c = ctx.T.makeChip(row, m.cellW - m.cellGap, m.cellH, 11)
+  c.border = ns.Skin.outline(c, 2, { 1, 1, 1, 0 }, "OVERLAY") -- shown for chosen dungeons
   c:SetScript("OnClick", function(self) ns.ToggleDungeon(self.char, self.data.key) end)
   c:SetScript("OnEnter", function(self) ctx.tip(self, self.data) end)
   c:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -89,6 +90,9 @@ function Grid.refresh(ctx)
       ns.Skin.setFont(cell.label, T.font, abbrSize(abbr))
       cell.label:SetText(abbr)
       cell:Skin(picked and (o.live and "on" or "partial") or "off", o.r, o.g, o.b)
+      -- a brighter version of the class colour; dimmer while the character is not live yet
+      local S, k = ns.Skin, o.live and 1 or 0.5
+      cell.border:Set(S.lift(o.r, 0.55), S.lift(o.g, 0.55), S.lift(o.b, 0.55), picked and k or 0)
       cell.ready:SetShown(ns.ready[dg.key] and true or false) -- a group can form for this dungeon
       cell:Show()
     end
