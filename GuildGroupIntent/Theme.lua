@@ -38,7 +38,7 @@ local T = {
     -- nameX is fixed, so names always line up.
     leftW = 352, rightW = 40, nameX = 104, roleX = 224, roleStep = 40, roleSize = 34,
   },
-  c = { dim = DIM, ready = READY, accent = ACCENT },
+  c = { dim = DIM, ready = READY, accent = ACCENT, gold = GOLD },
 }
 ns.Theme = T
 T.glyph = GLYPH

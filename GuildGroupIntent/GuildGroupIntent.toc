@@ -10,6 +10,7 @@
 Data.lua
 Match.lua
 Election.lua
+Version.lua
 Comms.lua
 Core.lua
 Skin.lua

@@ -38,6 +38,28 @@ local function sigKey(pid, char) return pid .. "/" .. char end
 ---------------------------------------------------------------------- state
 local db
 
+-- Our own version (nil in an unpackaged copy), and the newest one other guildies have told us about.
+local ownCache
+local function own()
+  if ownCache == nil then
+    local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+    local v = get and get(ADDON, "Version")
+    ownCache = (v and ns.Version.Parse(v)) and v or false
+  end
+  return ownCache or nil
+end
+
+-- A newer version than ours, if a guildie has one. Shown in the window only.
+function ns.NewVersion()
+  local mine = own()
+  if mine and db.newest and ns.Version.Newer(db.newest, mine) then return db.newest end
+end
+
+local function sendVersion()
+  if own() then Comms.Send(table.concat({ "V", Comms.VERSION, db.pid, own() }, "|")) end
+end
+local seenV = {} -- version -> when somebody else last said they run it
+
 -- Roles must be ones the class can fill; a class with exactly one role (e.g. mage = DPS) has
 -- it fixed on, not chosen.
 function ns.FixRoles(c)
@@ -78,6 +100,7 @@ local function initDB()
   sg.char, sg.roles, sg.dungeons, sg.touched, sg.since = nil, nil, nil, nil, nil
   db.ui = db.ui or {}
   db.ui.sel, db.ui.kmTab, db.ui.dashTab = nil, nil, nil
+  if db.newest and not ns.Version.Parse(db.newest) then db.newest = nil end
   Data.SetCustom(db.custom)
   ns.db = db
 end
@@ -208,6 +231,7 @@ local function syncSelf()
       ns.signals[key] = {
         pid = key, owner = db.pid, char = name, class = c.class or "", level = c.level, roles = c.roles,
         dungeons = c.dungeons, since = c.since, seq = db.signal.seq, seen = now(), mine = true,
+        alerts = db.settings.announce and true or false,
       }
     end
   end
@@ -227,10 +251,44 @@ local function announceText(dungeonKey, res)
   return text:sub(1, 255)
 end
 
--- Posting to guild chat only works straight from a click (the client blocks it from timers), so
--- everyone in a ready group is offered the post and the first one to click sends it.
-local skipped = {} -- dungeon key -> { key, t, dropped } for "Not now"
+-- Posting to guild chat only works straight from a click (the client blocks it from timers). So a
+-- ready group runs a ready check, and whoever clicks Ready last posts it.
+local READY_TTL = 180
+local READY_WINDOW = 30 -- seconds to ready up; whoever hasn't by then is treated as backed out
+local started = {}      -- dungeon key -> { key = group key, t = when this ready check began }
+local readies = {} -- dungeon key -> participantsKey -> player id -> when they readied up
+local backed = {}  -- dungeon key -> player id -> when they backed out
 local posting      -- { dungeon, key, text } between the click and the message showing up
+
+local function markReady(dkey, key, owner)
+  readies[dkey] = readies[dkey] or {}
+  readies[dkey][key] = readies[dkey][key] or {}
+  readies[dkey][key][owner] = now()
+end
+
+-- Readiness belongs to one exact group: if anyone joins or leaves, everybody readies up again.
+function ns.IsReady(dkey, res, owner)
+  local t = readies[dkey] and readies[dkey][res.key] and readies[dkey][res.key][owner]
+  return t ~= nil and (now() - t) < READY_TTL
+end
+
+function ns.AllReady(dkey, res)
+  for _, m in ipairs(res.members) do
+    if not ns.IsReady(dkey, res, m.cand.owner) then return false end
+  end
+  return true
+end
+
+-- Seconds left to ready up for the group on screen (and the whole window), or nil.
+function ns.CheckLeft(dkey)
+  local s, res = started[dkey], ns.ready[dkey]
+  if s and res and s.key == res.key then return math.max(0, READY_WINDOW - (now() - s.t)), READY_WINDOW end
+end
+
+local function backedOut(dkey, owner)
+  local t = backed[dkey] and backed[dkey][owner]
+  return t ~= nil and (now() - t) < db.settings.cooldown
+end
 
 local function inGroup(res)
   for _, m in ipairs(res.members) do
@@ -244,17 +302,38 @@ function ns.NextOffer()
   if posting or not db.settings.announce or not IsInGuild() then return end
   for _, d in ipairs(Data.All()) do
     local res = ns.ready[d.key]
-    if res and inGroup(res) and Election.ShouldAnnounce(ns.announced[d.key], res.key, now(), db.settings.cooldown)
-      and Election.ShouldAnnounce(skipped[d.key], res.key, now(), db.settings.cooldown) then
+    if res and inGroup(res) and Election.ShouldAnnounce(ns.announced[d.key], res.key, now(), db.settings.cooldown) then
       return d.key, res, announceText(d.key, res)
     end
   end
 end
 
-function ns.SkipGroup(dkey)
+-- Ready up; if that completes the group, this click is the one that posts. Must be called directly
+-- from a click.
+function ns.ReadyUp(dkey)
   local res = ns.ready[dkey]
-  if res then skipped[dkey] = { key = res.key, t = now(), dropped = false } end
+  if not res then return ns.Refresh() end
+  if not ns.IsReady(dkey, res, db.pid) then
+    markReady(dkey, res.key, db.pid)
+    Comms.Send(table.concat({ "R", Comms.VERSION, db.pid, dkey, res.key }, "|"))
+  end
+  if ns.AllReady(dkey, res) then return ns.PostGroup(dkey) end
   ns.Refresh()
+end
+
+-- Leave this dungeon's group. You stay signed up for everything else, and the others carry on
+-- without you (or the group ends if that leaves fewer than three).
+function ns.BackOut(dkey)
+  backed[dkey] = backed[dkey] or {}
+  backed[dkey][db.pid] = now()
+  Comms.Send(table.concat({ "B", Comms.VERSION, db.pid, dkey }, "|"))
+  ns.Refresh()
+end
+
+function ns.SetAlerts(on)
+  db.settings.announce = on and true or false
+  ns.Refresh()
+  ns.Broadcast() -- guildies skip people who can't see the ready check
 end
 
 -- Must be called directly from a click.
@@ -286,6 +365,7 @@ local function onGuildChat(text)
   if not (ok and same) then return end
   posting = nil
   ns.announced[mine.dungeon] = { key = mine.key, t = now(), dropped = false }
+  readies[mine.dungeon] = nil
   Comms.Send(table.concat({ "P", Comms.VERSION, db.pid, mine.dungeon, mine.key }, "|"))
   ns.Refresh()
 end
@@ -304,19 +384,57 @@ function ns.Evaluate()
     for _, s in pairs(ns.signals) do
       if s.dungeons[d.key] then cands[#cands + 1] = s end
     end
+    -- Only people who can see the ready check, and haven't backed out of this one, can be in it.
+    local function poolOf()
+      local pool = {}
+      for _, s in ipairs(cands) do
+        if s.alerts ~= false and not backedOut(d.key, s.owner) then pool[#pool + 1] = s end
+      end
+      return pool
+    end
     local people, n = {}, 0 -- interested PLAYERS (alts of one player count once)
     for _, s in ipairs(cands) do
       if not people[s.owner] then people[s.owner] = true; n = n + 1 end
     end
     ns.counts[d.key] = n
-    local res = Match.Best(cands)
+    local res = Match.Best(poolOf())
+    if res.ready then
+      local s = started[d.key]
+      if not s or s.key ~= res.key then
+        s = { key = res.key, t = t }
+        started[d.key] = s
+        C_Timer.After(READY_WINDOW + 0.2, ns.Refresh) -- the window closes on its own
+      end
+      -- Out of time: anyone who hasn't readied up is treated as having backed out. The people who
+      -- did ready up stay ready for whatever group is left.
+      if t - s.t >= READY_WINDOW and not ns.AllReady(d.key, res)
+        and Election.ShouldAnnounce(ns.announced[d.key], res.key, t, db.settings.cooldown) then
+        local keep = {}
+        for _, m in ipairs(res.members) do
+          local who = m.cand.owner
+          if ns.IsReady(d.key, res, who) then
+            keep[#keep + 1] = who
+          else
+            backed[d.key] = backed[d.key] or {}
+            backed[d.key][who] = t
+            if m.cand.mine then Comms.Send(table.concat({ "B", Comms.VERSION, db.pid, d.key }, "|")) end
+          end
+        end
+        res = Match.Best(poolOf())
+        if res.ready then
+          for _, who in ipairs(keep) do markReady(d.key, res.key, who) end
+          started[d.key] = { key = res.key, t = t }
+          C_Timer.After(READY_WINDOW + 0.2, ns.Refresh)
+        end
+      end
+    end
     if res.ready then
       ns.ready[d.key] = res
     else
-      -- Keep the records (cooldown still applies) but note the group fell apart,
+      started[d.key] = nil
+      -- Keep the record (cooldown still applies) but note the group fell apart,
       -- so the same people re-forming later can be offered again after the cooldown.
       if ns.announced[d.key] then ns.announced[d.key].dropped = true end
-      if skipped[d.key] then skipped[d.key].dropped = true end
     end
   end
 end
@@ -428,7 +546,7 @@ local function onAddonMessage(prefix, text, channel, sender)
     if old and m.seq < old.seq then return end -- out-of-order delivery
     ns.signals[key] = {
       pid = key, owner = m.pid, char = m.char, class = m.class, level = m.level, roles = m.roles,
-      dungeons = m.dungeons, since = m.since, seq = m.seq, seen = now(),
+      dungeons = m.dungeons, since = m.since, seq = m.seq, seen = now(), alerts = m.alerts,
     }
   elseif m.type == "W" then
     if m.char then
@@ -442,8 +560,26 @@ local function onAddonMessage(prefix, text, channel, sender)
     if ns.AnyLive() then
       C_Timer.After(0.5 + math.random() * 2.5, ns.Broadcast)
     end
+    -- Tell the newcomer our version, unless we're out of date or somebody just did.
+    local asked = now()
+    if own() and not ns.NewVersion() then
+      C_Timer.After(1 + math.random() * 5, function()
+        if (seenV[own()] or 0) < asked then sendVersion() end
+      end)
+    end
+  elseif m.type == "V" then
+    seenV[m.version] = now()
+    if own() and ns.Version.Newer(m.version, own()) and (not db.newest or ns.Version.Newer(m.version, db.newest)) then
+      db.newest = m.version
+    end
+  elseif m.type == "R" then
+    markReady(m.dungeon, m.key, m.pid)
+  elseif m.type == "B" then
+    backed[m.dungeon] = backed[m.dungeon] or {}
+    backed[m.dungeon][m.pid] = now()
   elseif m.type == "P" then
     ns.announced[m.dungeon] = { key = m.key, t = now(), dropped = false }
+    readies[m.dungeon] = nil
   end
   ns.Refresh()
 end
@@ -478,12 +614,16 @@ f:SetScript("OnEvent", function(_, event, ...)
     if ns.Mini then ns.Mini.Init() end
     C_Timer.After(5, function()
       Comms.Send(table.concat({ "Q", Comms.VERSION, db.pid }, "|"))
+      sendVersion()
       ns.Broadcast()
       ns.Refresh()
     end)
     -- Nothing runs in combat; signals simply catch up afterwards (STALE leaves headroom).
+    local beats = 0
     C_Timer.NewTicker(HEARTBEAT, function()
       if InCombatLockdown() then return end
+      beats = beats + 1
+      if beats % 10 == 0 then sendVersion() end
       ns.Broadcast()
       ns.Refresh()
     end)
@@ -596,7 +736,7 @@ SlashCmdList.GGI = function(msg)
     ns.Mini.ToggleBar()
   elseif cmd == "announce" then
     local v = rest:lower()
-    if v == "on" then db.settings.announce = true elseif v == "off" then db.settings.announce = false end
+    if v == "on" then ns.SetAlerts(true) elseif v == "off" then ns.SetAlerts(false) end
     print_("Group alerts are " .. (db.settings.announce and "ON" or "OFF") .. ".")
   elseif cmd == "cooldown" and tonumber(rest) then
     db.settings.cooldown = math.max(0, tonumber(rest)) * 60

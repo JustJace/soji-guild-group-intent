@@ -33,9 +33,11 @@ and it resumes by itself once you're out.
 button beside them to choose **During these hours** or **Outside these hours**.
 Signalling pauses the rest of the time. Times use your computer's clock.
 
-When a group can form, everyone in it gets a **Group ready** dialog showing who is in, what is still needed and
-the exact message. The first to click **Post to guild** sends it and the others' dialogs close. **Not now**
-dismisses it: the same group is not offered again, and a changed one only after the cooldown. (The game only lets addons post to guild chat from a click.)
+When another guildie is running a newer version, a gold bar at the bottom of the window says so.
+
+When a group can form, everyone in it gets a **Ready check** showing who is in and whether they have readied up, what is
+still needed and the exact message. Click **Ready** within 30 seconds; when the whole group is ready, the last one to click posts it to
+guild chat. Anyone who hasn't readied up in time is treated as having backed out. **Back out** takes you out of that group only, and the others carry on without you. (The game only lets addons post to guild chat from a click.)
 
 ## Minimise and the minimap button
 - **`—` in the title bar** (or `/ggi bar`, or right-click the minimap button) folds the window into a slim

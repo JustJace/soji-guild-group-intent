@@ -1,8 +1,11 @@
 -- Addon-message protocol over the GUILD channel. Encode/Decode are pure.
---   S|1|pid|Char-Realm|CLASS|TH|since|seq|KEY,KEY|1|level   state (field 10 is unused)
+--   S|1|pid|Char-Realm|CLASS|TH|since|seq|KEY,KEY|alerts|level   state (alerts = 0 if group alerts are off)
 --   W|1|pid[|Char-Name]                              withdraw one character (or all, if no name)
 --   Q|1|pid                                          "please re-send your state" (on login)
 --   P|1|pid|DUNGEONKEY|participantsKey               posted to guild chat (stops other offers)
+--   R|1|pid|DUNGEONKEY|participantsKey               ready for that exact group
+--   B|1|pid|DUNGEONKEY                               backed out of that dungeon's group
+--   V|1|pid|vX.Y.Z.N[-beta]                          the addon version this player runs
 local _, ns = ...
 local Comms = {}
 ns.Comms = Comms
@@ -34,11 +37,11 @@ function Comms.EncodeState(sig)
   return table.concat({
     "S", Comms.VERSION, sig.owner or sig.pid, sig.char, sig.class or "", roles,
     tostring(sig.since), tostring(sig.seq or 0), table.concat(keys, ","),
-    "1", tostring(sig.level or 0),
+    sig.alerts == false and "0" or "1", tostring(sig.level or 0),
   }, "|")
 end
 
--- Returns a table { type = "S"|"W"|"Q"|"P", pid = ..., ... } or nil for junk / other versions.
+-- Returns a table { type = "S"|"W"|"Q"|"P"|"R"|"B"|"V", pid = ..., ... } or nil for junk / other versions.
 function Comms.Decode(text)
   if type(text) ~= "string" then return nil end
   local p = split(text)
@@ -52,10 +55,19 @@ function Comms.Decode(text)
     return {
       type = "S", pid = p[3], char = p[4], class = p[5], roles = roles,
       since = tonumber(p[7]) or 0, seq = tonumber(p[8]) or 0, dungeons = dungeons,
-      level = tonumber(p[11]) or 0,
+      level = tonumber(p[11]) or 0, alerts = p[10] ~= "0",
     }
   elseif t == "W" or t == "Q" then
     return { type = t, pid = p[3], char = (p[4] and p[4] ~= "") and p[4] or nil }
+  elseif t == "R" then
+    if not p[4] or not p[5] then return nil end
+    return { type = "R", pid = p[3], dungeon = p[4], key = p[5] }
+  elseif t == "B" then
+    if not p[4] then return nil end
+    return { type = "B", pid = p[3], dungeon = p[4] }
+  elseif t == "V" then
+    if not ns.Version.Parse(p[4] or "") then return nil end
+    return { type = "V", pid = p[3], version = p[4] }
   elseif t == "P" then
     if not p[4] or not p[5] then return nil end
     return { type = "P", pid = p[3], dungeon = p[4], key = p[5] }

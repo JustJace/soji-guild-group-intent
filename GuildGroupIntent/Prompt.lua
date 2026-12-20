@@ -1,13 +1,16 @@
--- The "group ready" dialog. WoW only lets an addon post to guild chat straight from a click or key
--- press, so when a group can form, everyone in it is offered the post and one click sends it.
--- Core.lua decides WHAT to offer (ns.NextOffer); this file only draws it.
+-- The ready check. When a group can form, everyone in it sees who has readied up; the last one to
+-- click Ready posts the group to guild chat (WoW only lets an addon post straight from a click).
+-- Core.lua decides WHAT to show (ns.NextOffer) and holds the state; this file only draws it.
 local _, ns = ...
 local Data, S, T = ns.Data, ns.Skin, ns.Theme
 local Prompt = {}
 ns.Prompt = Prompt
 
 local WIDTH, PAD, LINE = 340, 14, 22
+local BAR_H = 4
+local FALLBACK_AFTER = 4 -- seconds: if everyone is ready and nothing was posted, offer a manual post
 local frame, shown -- shown = dungeon key on screen
+local allSince = {} -- "<dungeon>|<group key>" -> when we first saw everyone ready
 
 local function classColor(classFile)
   local c = classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile]
@@ -31,8 +34,10 @@ local function memberRow(i)
   row.icon:SetSize(18, 18); row.icon:SetPoint("LEFT")
   row.name = S.text(row, T.font, 12)
   row.name:SetPoint("LEFT", row.icon, "RIGHT", 8, 0)
+  row.status = S.text(row, T.font, 11, T.c.dim, "RIGHT")
+  row.status:SetPoint("RIGHT")
   row.lvl = S.text(row, T.font, 11, T.c.dim, "RIGHT")
-  row.lvl:SetPoint("RIGHT")
+  row.lvl:SetPoint("RIGHT", row.status, "LEFT", -14, 0)
   frame.rows[i] = row
   return row
 end
@@ -60,7 +65,7 @@ local function build()
 
   frame.head = S.text(frame, T.font, 11, c.ready)
   frame.head:SetPoint("TOPLEFT", PAD + 40, -12)
-  frame.head:SetText("GROUP READY")
+  frame.head:SetText("READY CHECK")
   frame.title = S.text(frame, T.font, 16)
   frame.title:SetPoint("TOPLEFT", PAD + 40, -28)
 
@@ -70,21 +75,69 @@ local function build()
   frame.message:SetWidth(WIDTH - PAD * 2)
   frame.message:SetWordWrap(true)
 
-  frame.post = button(frame, 150, "Post to guild", function()
-    if shown then ns.PostGroup(shown) end
+  -- Time left to ready up: a thin bar under the buttons that drains from right to left.
+  frame.track = S.tex(frame, "ARTWORK", { 1, 1, 1, 0.08 })
+  frame.track:SetPoint("BOTTOMLEFT", PAD, 10); frame.track:SetPoint("BOTTOMRIGHT", -PAD, 10)
+  frame.track:SetHeight(BAR_H)
+  frame.fill = S.tex(frame, "OVERLAY", c.ready)
+  frame.fill:SetPoint("BOTTOMLEFT", frame.track, "BOTTOMLEFT")
+  frame.fill:SetHeight(BAR_H)
+
+  -- The two buttons share the full width: Back out takes a fixed share, Ready the rest.
+  frame.skip = button(frame, 90, "Back out", function()
+    if shown then ns.BackOut(shown) end
   end)
-  frame.post:SetPoint("BOTTOMRIGHT", -PAD, 12)
-  frame.post:RegisterForClicks("LeftButtonUp")
-  frame.post:Skin("on", c.ready[1], c.ready[2], c.ready[3])
-  frame.skip = button(frame, 90, "Not now", function()
-    if shown then ns.SkipGroup(shown) end
-  end)
-  frame.skip:SetPoint("RIGHT", frame.post, "LEFT", -8, 0)
+  frame.skip:SetPoint("BOTTOMLEFT", PAD, 10 + BAR_H + T.m.gap)
   frame.skip:Skin("off", 1, 1, 1)
+  frame.post = button(frame, 100, "Ready", function()
+    if shown then ns.ReadyUp(shown) end
+  end)
+  frame.post:SetPoint("BOTTOMLEFT", frame.skip, "BOTTOMRIGHT", T.m.gap, 0)
+  frame.post:SetPoint("BOTTOMRIGHT", -PAD, 10 + BAR_H + T.m.gap)
+  frame.post:RegisterForClicks("LeftButtonUp")
+  frame:SetScript("OnUpdate", function()
+    if not shown then return end
+    local left, window = ns.CheckLeft(shown)
+    local res = ns.ready[shown]
+    if left and res and not ns.AllReady(shown, res) then
+      frame.fill:SetWidth(math.max(0.01, (WIDTH - PAD * 2) * left / window))
+      frame.fill:Show()
+    else
+      frame.fill:Hide()
+    end
+  end)
   frame:Hide()
 end
 
+-- The main button: Ready, then waiting, then (only if the last click somehow didn't post) Post.
+local function mainButton(dkey, res)
+  local g = T.c.ready
+  local b = frame.post
+  local key = dkey .. "|" .. res.key
+  local all = ns.AllReady(dkey, res)
+  if not all then allSince[key] = nil end
+  if all then
+    allSince[key] = allSince[key] or GetTime()
+    local left = FALLBACK_AFTER - (GetTime() - allSince[key])
+    if left > 0 then
+      b.label:SetText("Posting...")
+      b:SetEnabled(false); b:Skin("off", 1, 1, 1)
+      C_Timer.After(left + 0.1, Prompt.Refresh)
+    else
+      b.label:SetText("Post to guild")
+      b:SetEnabled(true); b:Skin("on", g[1], g[2], g[3])
+    end
+  elseif ns.IsReady(dkey, res, ns.db.pid) then
+    b.label:SetText("Waiting for others")
+    b:SetEnabled(false); b:Skin("off", 1, 1, 1)
+  else
+    b.label:SetText("Ready")
+    b:SetEnabled(true); b:Skin("on", g[1], g[2], g[3])
+  end
+end
+
 local function draw(dkey, res, text)
+  local c = T.c
   local d
   for _, x in ipairs(Data.All()) do
     if x.key == dkey then d = x end
@@ -105,6 +158,13 @@ local function draw(dkey, res, text)
     row.name:SetTextColor(classColor(m.cand.class))
     local level = m.cand.level
     row.lvl:SetText((level and level > 0) and ("level " .. level) or "")
+    if ns.IsReady(dkey, res, m.cand.owner) then
+      row.status:SetText("Ready")
+      row.status:SetTextColor(c.ready[1], c.ready[2], c.ready[3])
+    else
+      row.status:SetText("Waiting")
+      row.status:SetTextColor(c.dim[1], c.dim[2], c.dim[3])
+    end
     row:Show()
     y = y - LINE
   end
@@ -117,7 +177,8 @@ local function draw(dkey, res, text)
 
   frame.message:ClearAllPoints(); frame.message:SetPoint("TOPLEFT", PAD, y - 4)
   frame.message:SetText(text)
-  frame:SetHeight(-y + 4 + frame.message:GetStringHeight() + 52)
+  frame:SetHeight(-y + 4 + frame.message:GetStringHeight() + 10 + BAR_H + T.m.gap + 26 + 12)
+  mainButton(dkey, res)
 end
 
 function Prompt.Refresh()

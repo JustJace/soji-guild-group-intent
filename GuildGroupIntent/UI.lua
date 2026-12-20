@@ -8,6 +8,7 @@ ns.UI = UI
 
 local T = ns.Theme
 local frame, ctx
+local NOTICE_H = 22
 local lastErr
 
 ---------------------------------------------------------------- helpers
@@ -186,14 +187,31 @@ local function construct()
   frame.dot = S.tex(frame, "OVERLAY", T.c.dim)
   frame.dot:SetSize(8, 8); frame.dot:SetPoint("RIGHT", frame.live, "LEFT", -6, 0)
 
+  -- The footer sits on `foot`, which rides up above the notice strip when there is one.
+  local foot = CreateFrame("Frame", nil, frame)
+  foot:SetHeight(ns.Hours.HEIGHT)
+  foot:SetPoint("BOTTOMLEFT"); foot:SetPoint("BOTTOMRIGHT")
+  frame.foot = foot
+
+  local notice = CreateFrame("Frame", nil, frame)
+  notice:SetHeight(NOTICE_H)
+  notice:SetPoint("BOTTOMLEFT"); notice:SetPoint("BOTTOMRIGHT")
+  local gold = T.c.gold
+  S.tex(notice, "BACKGROUND", { gold[1], gold[2], gold[3], 0.14 }):SetAllPoints()
+  local nline = S.tex(notice, "BORDER", { gold[1], gold[2], gold[3], 0.5 })
+  nline:SetPoint("TOPLEFT"); nline:SetPoint("TOPRIGHT"); nline:SetHeight(1)
+  notice.text = S.text(notice, T.font, 11, gold, "CENTER")
+  notice.text:SetPoint("CENTER")
+  notice:Hide()
+  frame.notice = notice
+
   frame.status = S.text(frame, T.font, 11, T.c.dim, "RIGHT")
   frame.status:SetWordWrap(false)
-  frame.status:SetPoint("RIGHT", frame, "BOTTOMRIGHT", -m.pad, ns.Hours.TEXT_Y)
+  frame.status:SetPoint("RIGHT", foot, "BOTTOMRIGHT", -m.pad, ns.Hours.TEXT_Y)
 
   frame.auto = footerChip(130, function()
-    ns.db.settings.announce = not ns.db.settings.announce
-    ns.Refresh()
-  end, "Group alerts", "When on, a dialog offers to post to guild chat when you're part of a ready group.")
+    ns.SetAlerts(not ns.db.settings.announce)
+  end, "Group alerts", "When on, a ready check appears when you're part of a group that can form. Turn it off and you won't be put in groups.")
   frame.filter = footerChip(104, function()
     ns.db.settings.levelFilter = not ns.db.settings.levelFilter
     ns.Refresh()
@@ -205,13 +223,13 @@ local function construct()
     ns.db.ui.showHidden = (not ns.db.ui.showHidden) or nil
     ns.Refresh()
   end, "Hidden characters")
-  frame.auto:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -m.pad, 14)
+  frame.auto:SetPoint("BOTTOMRIGHT", foot, "BOTTOMRIGHT", -m.pad, 14)
   frame.filter:SetPoint("RIGHT", frame.auto, "LEFT", -m.gap, 0)
   frame.hiddenBtn:SetPoint("RIGHT", frame.filter, "LEFT", -m.gap, 0)
 
   frame.hours = ns.Hours.Build(frame, function() return ns.db.settings.hours end, ns.SetHours)
-  frame.hours:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", m.pad, 0)
-  frame.hours:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -m.pad, 0)
+  frame.hours:SetPoint("BOTTOMLEFT", foot, "BOTTOMLEFT", m.pad, 0)
+  frame.hours:SetPoint("BOTTOMRIGHT", foot, "BOTTOMRIGHT", -m.pad, 0)
 
   -- the status text and buttons sit over the slider strip, so keep them above it
   local above = frame.hours:GetFrameLevel() + 5
@@ -230,7 +248,14 @@ local function refresh()
   local bw, bh = ns.Grid.refresh(ctx)
   local width = math.max(m.minW, bw + m.pad * 2)
   ctx.body:SetSize(width - m.pad * 2, bh)
-  frame:SetSize(width, m.titleH + m.headH + bh + ns.Hours.HEIGHT)
+  local newer = ns.NewVersion()
+  local lift = newer and NOTICE_H or 0
+  frame.notice:SetShown(newer ~= nil)
+  if newer then frame.notice.text:SetText("New Version Available - " .. newer) end
+  frame.foot:ClearAllPoints()
+  frame.foot:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, lift)
+  frame.foot:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, lift)
+  frame:SetSize(width, m.titleH + m.headH + bh + ns.Hours.HEIGHT + lift)
   -- Keep the whole pane on screen on narrow displays.
   local fit = (UIParent:GetWidth() - 40) / width
   frame:SetScale(math.min(1, math.max(0.5, fit)))
