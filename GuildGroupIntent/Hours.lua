@@ -63,7 +63,7 @@ function Hours.Build(parent, get, onChange)
   f:SetHeight(Hours.HEIGHT)
 
   local sep = S.tex(f, "BORDER", { 1, 1, 1, 0.07 })
-  sep:SetPoint("TOPLEFT"); sep:SetPoint("TOPRIGHT"); sep:SetHeight(1)
+  sep:SetPoint("TOPLEFT"); sep:SetPoint("TOPRIGHT"); S.strip(sep, 1, true)
 
   local readout = S.text(f, T.font, 11)
   readout:SetPoint("LEFT", f, "BOTTOMLEFT", 0, Hours.TEXT_Y)
@@ -72,7 +72,7 @@ function Hours.Build(parent, get, onChange)
   track:SetHeight(18)
   track:SetPoint("BOTTOMLEFT", 0, 16)
   local base = S.tex(track, "BACKGROUND", { 1, 1, 1, 0.10 })
-  base:SetPoint("LEFT"); base:SetPoint("RIGHT"); base:SetHeight(4)
+  base:SetPoint("LEFT"); base:SetPoint("RIGHT"); S.strip(base, 6, true)
   local fills = { S.tex(track, "ARTWORK", c.ready), S.tex(track, "ARTWORK", c.ready) }
 
   local marks = {}

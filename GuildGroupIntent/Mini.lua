@@ -11,8 +11,8 @@ local Mini = {}
 ns.Mini = Mini
 
 local GLYPH = S.GLYPH
-local IDLE, LIVE, READY = { 0.62, 0.66, 0.72 }, { 0.30, 0.85, 0.50 }, { 1.00, 0.82, 0.35 }
-local DIM, TEXT = { 0.50, 0.55, 0.62 }, { 0.92, 0.94, 0.96 }
+local IDLE, LIVE, READY = S.c.idle, S.c.ready, S.c.soon
+local DIM, TEXT = S.c.dim, S.c.text
 local atan2 = math.atan2 or math.atan
 
 local function hex(c)
@@ -224,7 +224,7 @@ local function buildBar()
   bar.expand:SetPoint("RIGHT", -6, 0)
   local box = CreateFrame("Frame", nil, bar.expand)
   box:SetSize(10, 10); box:SetPoint("CENTER")
-  bar.expand.box = S.outline(box, 1.5, { 1, 1, 1, 0.65 }, "OVERLAY")
+  bar.expand.box = S.outline(box, 2, { 1, 1, 1, 0.65 }, "OVERLAY")
   bar.expand:SetScript("OnClick", function() ns.UI.Restore() end)
   bar.expand:SetScript("OnEnter", function(self)
     self.box:Set(1, 1, 1, 1)

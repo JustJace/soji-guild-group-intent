@@ -8,6 +8,7 @@
 ## IconTexture: Interface\AddOns\GuildGroupIntent\media\icon_tile.tga
 
 Data.lua
+Glyphs.lua
 Match.lua
 Election.lua
 Version.lua

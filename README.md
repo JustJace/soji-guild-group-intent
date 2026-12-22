@@ -20,7 +20,7 @@ you log into with the addon appears as a row automatically. Everything is a sing
 - **Group alerts** (footer) toggles the dialog that offers to post a ready group to guild chat.
 - Hover a dungeon to see who is signed up and what is still missing; a green bar marks a dungeon a group can form for.
 
-**Hiding a character** (bank alts, characters you're not focusing on): click the small **eye** icon at the right edge of its row (or `/ggi hide <name>`). It leaves the list and stops signalling; its dungeons and roles are remembered. A **Hidden: N** button appears at the bottom; click it to show hidden characters dimmed, each with an open-eye icon to show it again (or `/ggi unhide <name>`). Your last visible character can't be hidden.
+**Hiding a character** (bank alts, characters you're not focusing on): click the **eye** in the title bar to show every character, each with an eye of its own. An open green eye means it is on the list; click it to hide the character (a struck grey eye), and again to bring it back. Hidden characters leave the list and stop signalling; their dungeons and roles are remembered. Click the title-bar eye again when you're done (or use `/ggi hide <name>` and `/ggi unhide <name>`). Your last visible character can't be hidden.
 
 Any number of your characters can be live at once, but **one player fills only one slot per group**: two alts chosen for the same dungeon count as one
 person (the group needs 3 different players).

@@ -10,6 +10,18 @@ local T = ns.Theme
 local frame, ctx
 local NOTICE_H = 22
 local lastErr
+local layoutFooter -- set below refresh; the slide calls it every frame
+
+-- Show / hide mode: everyone is listed, each with an eye. Never saved; closing the window ends it.
+-- Entering and leaving it slides the window to its new size over SLIDE seconds, clipping the rows so
+-- the eye column comes out from under the edge. SLIDE = 0 turns the slide off.
+local managing = false
+local SLIDE, slide, goalW, goalH = 0.18, nil, 0, 0
+local function endSlide()
+  slide = nil
+  if frame then frame:SetScript("OnUpdate", nil); frame:SetClipsChildren(false) end
+  if ctx then ctx.body:SetClipsChildren(false) end
+end
 
 ---------------------------------------------------------------- helpers
 local function classColor(classFile)
@@ -110,9 +122,9 @@ end
 -- level first) and the length of the longest list.
 local function prepare()
   local db = ns.db
-  -- Hidden characters only appear while the footer's "Hidden" chip is on.
-  if db.ui.showHidden and ns.HiddenCount() == 0 then db.ui.showHidden = nil end
-  ctx.chars = ns.CharList(db.ui.showHidden)
+  -- Hidden characters only appear in show / hide mode.
+  ctx.chars = ns.CharList(managing or slide ~= nil) -- hidden rows stay while they slide away
+  ctx.eyes = managing or slide ~= nil -- and so does the eye column
   ctx.filterOn = db.settings.levelFilter
   local all = Data.All()
   local order = {}
@@ -147,7 +159,7 @@ local function construct()
   frame.titleFS:SetText(T.title or "Soji's Guild Group Intent")
 
   local bar = CreateFrame("Frame", nil, frame)
-  bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT", -34, 0); bar:SetHeight(m.titleH)
+  bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT", -(3 * 22 + 20), 0); bar:SetHeight(m.titleH)
   bar:EnableMouse(true); bar:RegisterForDrag("LeftButton")
   bar:SetScript("OnDragStart", function() frame:StartMoving() end)
   bar:SetScript("OnDragStop", function()
@@ -167,7 +179,6 @@ local function construct()
   mini:SetPoint("RIGHT", close, "LEFT", -4, 0)
   -- The title drag strip runs under this spot; keep it from swallowing the click: stop it short
   -- of the button and lift the button above it.
-  bar:SetPoint("TOPRIGHT", -(34 + cs + 6), 0)
   mini:SetFrameLevel(bar:GetFrameLevel() + 5)
   mini.label:SetText("")
   mini:Skin("off", 1, 1, 1)
@@ -182,8 +193,55 @@ local function construct()
   mini:HookScript("OnLeave", function() GameTooltip:Hide() end)
   frame.miniBtn = mini
 
+  -- Show / hide mode (as in Soji's Alt Solution): lists every character with an eye to show or hide it.
+  local eye = T.makeChip(frame, cs, cs, 12)
+  eye:SetPoint("RIGHT", mini, "LEFT", -4, 0)
+  eye:SetFrameLevel(bar:GetFrameLevel() + 5)
+  eye.label:SetText("")
+  eye.icon = eye:CreateTexture(nil, "OVERLAY")
+  eye.icon:SetTexture(T.eye); eye.icon:SetSize(15, 15); eye.icon:SetPoint("CENTER")
+  eye:HookScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine(managing and "Done" or "Show / hide characters", 1, 1, 1)
+    GameTooltip:Show()
+  end)
+  eye:HookScript("OnLeave", function() GameTooltip:Hide() end)
+  eye:SetScript("OnClick", function()
+    GameTooltip:Hide()
+    local w0, h0 = frame:GetWidth(), frame:GetHeight()
+    managing = not managing
+    if SLIDE > 0 then
+      -- hold the top-left corner, so the window opens out to the right and downward
+      local left, top = frame:GetLeft(), frame:GetTop()
+      if left and top then
+        frame:ClearAllPoints(); frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+        ns.db.pos = { "TOPLEFT", "BOTTOMLEFT", left, top }
+      end
+      -- Measure where it is going first (the new list, no slide), then slide there from where it was.
+      slide = nil
+      UI.Refresh()
+      frame:SetSize(w0, h0)
+      slide = { w = w0, h = h0, t = 0 }
+      frame:SetClipsChildren(true)
+      ctx.body:SetClipsChildren(true)
+      frame:SetScript("OnUpdate", function(_, elapsed)
+        slide.t = slide.t + elapsed
+        local p = math.min(1, slide.t / SLIDE)
+        local e = 1 - (1 - p) ^ 3 -- quick off the mark, soft landing
+        frame:SetSize(slide.w + (goalW - slide.w) * e, slide.h + (goalH - slide.h) * e)
+        -- the rows are cut off just above the footer, which rides the window's bottom edge
+        local lift = ns.NewVersion() and NOTICE_H or 0
+        ctx.body:SetHeight(math.max(1, frame:GetHeight() - T.m.titleH - T.m.headH - ns.Hours.HEIGHT - lift))
+        layoutFooter(frame:GetWidth())
+        if p >= 1 then endSlide(); UI.Refresh() end
+      end)
+    end
+    UI.Refresh()
+  end)
+  frame.eyeBtn = eye
+
   frame.live = S.text(frame, T.font, 11, T.c.dim, "RIGHT")
-  frame.live:SetPoint("RIGHT", frame, "TOPRIGHT", -(44 + cs + 8), -m.titleH / 2)
+  frame.live:SetPoint("RIGHT", frame, "TOPRIGHT", -(44 + 2 * cs + 12), -m.titleH / 2)
   frame.dot = S.tex(frame, "OVERLAY", T.c.dim)
   frame.dot:SetSize(8, 8); frame.dot:SetPoint("RIGHT", frame.live, "LEFT", -6, 0)
 
@@ -199,7 +257,7 @@ local function construct()
   local gold = T.c.gold
   S.tex(notice, "BACKGROUND", { gold[1], gold[2], gold[3], 0.14 }):SetAllPoints()
   local nline = S.tex(notice, "BORDER", { gold[1], gold[2], gold[3], 0.5 })
-  nline:SetPoint("TOPLEFT"); nline:SetPoint("TOPRIGHT"); nline:SetHeight(1)
+  nline:SetPoint("TOPLEFT"); nline:SetPoint("TOPRIGHT"); S.strip(nline, 1, true)
   notice.text = S.text(notice, T.font, 11, gold, "CENTER")
   notice.text:SetPoint("CENTER")
   notice:Hide()
@@ -217,15 +275,8 @@ local function construct()
     ns.Refresh()
   end, "Level filter", "When on, each character only shows dungeons inside its level range. "
     .. "Ranges are approximate and generous; anything already chosen stays visible.")
-  -- Only visible when something is hidden. Click to reveal hidden characters (dimmed, each with a
-  -- restore button); click again to put them away.
-  frame.hiddenBtn = footerChip(104, function()
-    ns.db.ui.showHidden = (not ns.db.ui.showHidden) or nil
-    ns.Refresh()
-  end, "Hidden characters")
   frame.auto:SetPoint("BOTTOMRIGHT", foot, "BOTTOMRIGHT", -m.pad, 14)
   frame.filter:SetPoint("RIGHT", frame.auto, "LEFT", -m.gap, 0)
-  frame.hiddenBtn:SetPoint("RIGHT", frame.filter, "LEFT", -m.gap, 0)
 
   frame.hours = ns.Hours.Build(frame, function() return ns.db.settings.hours end, ns.SetHours)
   frame.hours:SetPoint("BOTTOMLEFT", foot, "BOTTOMLEFT", m.pad, 0)
@@ -233,14 +284,23 @@ local function construct()
 
   -- the status text and buttons sit over the slider strip, so keep them above it
   local above = frame.hours:GetFrameLevel() + 5
-  for _, b in ipairs({ frame.auto, frame.filter, frame.hiddenBtn }) do b:SetFrameLevel(above) end
+  for _, b in ipairs({ frame.auto, frame.filter }) do b:SetFrameLevel(above) end
 
   ctx = newCtx()
   ns.Grid.build(ctx)
   frame:SetScript("OnShow", UI.Refresh)
+  frame:SetScript("OnHide", function() managing = false; endSlide() end) -- close, minimise and Esc all end the mode
 end
 
 ---------------------------------------------------------------- refresh
+-- The hours slider and status line take whatever width the buttons leave.
+function layoutFooter(width)
+  local m = T.m
+  local buttons = 130 + m.gap + 104
+  frame.status:SetWidth(width - m.pad * 2 - 360) -- the rest of the line belongs to the hours readout
+  frame.hours:Update(width - m.pad * 2 - buttons - m.gap)
+end
+
 local function refresh()
   local db, m, c = ns.db, T.m, T.c
   prepare()
@@ -255,10 +315,14 @@ local function refresh()
   frame.foot:ClearAllPoints()
   frame.foot:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 0, lift)
   frame.foot:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, lift)
-  frame:SetSize(width, m.titleH + m.headH + bh + ns.Hours.HEIGHT + lift)
+  if not slide then -- while sliding, the goal was measured when it began
+    goalW, goalH = width, m.titleH + m.headH + bh + ns.Hours.HEIGHT + lift
+    frame:SetSize(goalW, goalH)
+  end
   -- Keep the whole pane on screen on narrow displays.
   local fit = (UIParent:GetWidth() - 40) / width
   frame:SetScale(math.min(1, math.max(0.5, fit)))
+  S.Resnap()
 
   -- header + footer
   local liveN = ns.LiveCount()
@@ -284,18 +348,12 @@ local function refresh()
     elseif needRole then
       frame.status:SetText(ns.ShortName(needRole) .. " needs a role (T / H / D) to go live.")
     else
-      frame.status:SetText("Click a dungeon on a character to go live. Hover for the full name and who is in.")
+      frame.status:SetText("Click a dungeon to go live.")
     end
   end
-  local hiddenN = ns.HiddenCount()
-  frame.hiddenBtn:SetShown(hiddenN > 0)
-  if hiddenN > 0 then
-    frame.hiddenBtn.label:SetText("Hidden: " .. hiddenN)
-    frame.hiddenBtn:Skin(db.ui.showHidden and "off" or "on", c.ready[1], c.ready[2], c.ready[3])
-  end
-  local buttons = 130 + m.gap + 104 + (hiddenN > 0 and (m.gap + 104) or 0)
-  frame.status:SetWidth(width - m.pad * 2 - 360) -- the rest of the line belongs to the hours readout
-  frame.hours:Update(width - m.pad * 2 - buttons - m.gap)
+  frame.eyeBtn:Skin(managing and "on" or "off", c.ready[1], c.ready[2], c.ready[3])
+  frame.eyeBtn.icon:SetVertexColor(managing and c.ready[1] or 0.92, managing and c.ready[2] or 0.94, managing and c.ready[3] or 0.96, 1)
+  layoutFooter(width)
   local filterOn = db.settings.levelFilter
   frame.filter.label:SetText("Level filter: " .. (filterOn and "ON" or "OFF"))
   frame.filter:Skin(filterOn and "on" or "off", c.ready[1], c.ready[2], c.ready[3])

@@ -6,6 +6,13 @@ ns.Skin = S
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 S.FRIZ = STANDARD_TEXT_FONT
 
+-- The family palette (see the soji-addon-style skill). Green means on / live / ready.
+S.c = {
+  text = { 0.92, 0.94, 0.96 }, dim = { 0.50, 0.55, 0.62 }, off = { 0.10, 0.11, 0.14, 1 },
+  ready = { 0.30, 0.85, 0.50 }, accent = { 0.20, 0.75, 0.85 }, gold = { 0.92, 0.80, 0.48 },
+  idle = { 0.62, 0.66, 0.72 }, soon = { 1.00, 0.82, 0.35 },
+}
+
 function S.tex(parent, layer, c, blend)
   local t = parent:CreateTexture(nil, layer or "BACKGROUND")
   t:SetTexture(WHITE)
@@ -31,25 +38,62 @@ function S.text(parent, font, size, c, justify, flags)
   return fs
 end
 
--- Four-sided outline of `th` pixels along the edges of `f`. o:Set(r, g, b, a) recolours it.
+-- Thin parts are measured in SCREEN pixels, so a hairline is always one pixel wide whatever the UI
+-- scale (at 1.8 pixels per unit a 1-unit line is uneven). S.Resnap() lays them out again when the
+-- scale changes.
+local snapped = {}
+
+-- How many UI units one screen pixel is, at this frame's scale.
+function S.pixel(f)
+  local _, height = GetPhysicalScreenSize and GetPhysicalScreenSize()
+  return 768 / (height or 768) / f:GetEffectiveScale()
+end
+
+function S.Resnap()
+  for o in pairs(snapped) do o:Lay() end
+end
+
+-- Keep `tex` (a strip) `n` screen pixels thick: along its height if `horizontal`, else its width.
+function S.strip(tex, n, horizontal)
+  local o = {}
+  function o.Lay()
+    local px = n * S.pixel(tex:GetParent())
+    if horizontal then tex:SetHeight(px) else tex:SetWidth(px) end
+  end
+  snapped[o] = true
+  o.Lay()
+  return tex
+end
+
+-- Four-sided outline, `th` screen pixels thick, along the edges of `f`. o:Set(r, g, b, a) recolours it.
 function S.outline(f, th, c, layer)
   th = th or 1
-  local o = { t = {} }
+  local o = { t = {}, edge = {} }
   -- The top and bottom strips run the full width; the side strips stop short of them, so the
   -- corners are covered once (overlap shows as bright knobs on a see-through outline).
-  local function mk(p1, p2, horizontal, dy)
+  local function mk(p1, p2, horizontal, inset)
     local x = S.tex(f, layer or "BORDER", c)
-    x:SetPoint(p1, f, p1, 0, dy or 0); x:SetPoint(p2, f, p2, 0, -(dy or 0))
-    if horizontal then x:SetHeight(th) else x:SetWidth(th) end
     o.t[#o.t + 1] = x
+    o.edge[#o.edge + 1] = { x = x, p1 = p1, p2 = p2, horizontal = horizontal, inset = inset }
   end
   mk("TOPLEFT", "TOPRIGHT", true)
   mk("BOTTOMLEFT", "BOTTOMRIGHT", true)
-  mk("TOPLEFT", "BOTTOMLEFT", false, -th)
-  mk("TOPRIGHT", "BOTTOMRIGHT", false, -th)
+  mk("TOPLEFT", "BOTTOMLEFT", false, true)
+  mk("TOPRIGHT", "BOTTOMRIGHT", false, true)
+  function o.Lay()
+    local px = th * S.pixel(f)
+    for _, e in ipairs(o.edge) do
+      local dy = e.inset and -px or 0
+      e.x:ClearAllPoints()
+      e.x:SetPoint(e.p1, f, e.p1, 0, dy); e.x:SetPoint(e.p2, f, e.p2, 0, -dy)
+      if e.horizontal then e.x:SetHeight(px) else e.x:SetWidth(px) end
+    end
+  end
   function o.Set(self, r, g, b, a)
     for _, x in ipairs(self.t) do x:SetVertexColor(r, g, b, a or 1) end
   end
+  snapped[o] = true
+  o.Lay()
   return o
 end
 
@@ -67,6 +111,10 @@ end
 function S.lift(x, keep) return x * keep + (1 - keep) end
 
 -- A Button with a centred label and a hidden bottom "READY" bar; Theme.lua adds the art.
+local snapEvents = CreateFrame("Frame")
+snapEvents:RegisterEvent("UI_SCALE_CHANGED"); snapEvents:RegisterEvent("DISPLAY_SIZE_CHANGED")
+snapEvents:SetScript("OnEvent", function() S.Resnap() end)
+
 function S.baseChip(parent, w, h, font, size)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(w, h)
@@ -74,7 +122,7 @@ function S.baseChip(parent, w, h, font, size)
   b.label = S.text(b, font, size or 11, { 1, 1, 1 }, "CENTER")
   b.label:SetPoint("CENTER")
   b.ready = S.tex(b, "OVERLAY", { 0.30, 0.85, 0.50, 1 })
-  b.ready:SetPoint("BOTTOMLEFT"); b.ready:SetPoint("BOTTOMRIGHT"); b.ready:SetHeight(3)
+  b.ready:SetPoint("BOTTOMLEFT"); b.ready:SetPoint("BOTTOMRIGHT"); S.strip(b.ready, 4, true)
   b.ready:Hide()
   return b
 end
